@@ -9,9 +9,14 @@
     <meta name="notes-index-url" content="{{ route('notes.index') }}">
     <meta name="note-show-url-template" content="{{ route('notes.show', '__NOTE_ID__') }}">
     <meta name="note-update-url-template" content="{{ route('notes.update', '__NOTE_ID__') }}">
+    <meta name="note-lock-url-template" content="{{ route('notes.lock', '__NOTE_ID__') }}">
+    <meta name="note-lock-change-url-template" content="{{ route('notes.lock.change', '__NOTE_ID__') }}">
+    <meta name="note-unlock-check-url-template" content="{{ route('notes.unlock-check', '__NOTE_ID__') }}">
+    <meta name="note-unlock-session-clear-url-template" content="{{ route('notes.unlock-session.clear', '__NOTE_ID__') }}">
+    <meta name="note-lock-remove-url-template" content="{{ route('notes.lock.remove', '__NOTE_ID__') }}">
     <meta name="note-images-store-url-template" content="{{ route('notes.images.store', '__NOTE_ID__') }}">
     <meta name="note-image-delete-url-template" content="{{ route('notes.images.destroy', ['note' => '__NOTE_ID__', 'image' => '__IMAGE_ID__']) }}">
-    <title>Ghi chú của tôi — Không gian ý tưởng của bạn</title>
+    <title>My Notes — Your Space for Ideas</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
@@ -21,124 +26,25 @@
 </head>
 <body class="notes-app">
     @php
-        // $notes = [
-        //     [
-        //         'id' => 1,
-        //         'title' => 'Một ý tưởng nhỏ, một khởi đầu lớn',
-        //         'content' => 'Thiết kế một góc làm việc số thật yên tĩnh. Bắt đầu từ những điều đơn giản: ánh sáng dịu, một tách trà và khoảng trống cho ý tưởng mới.',
-        //         'labels' => ['Ý tưởng', 'Cá nhân'],
-        //         'updated' => '10 phút trước',
-        //         'pinned' => true,
-        //         'shared' => false,
-        //         'locked' => false,
-        //         'image' => false,
-        //     ],
-        //     [
-        //         'id' => 2,
-        //         'title' => 'Danh sách cần nhớ',
-        //         'content' => 'Gọi cho mẹ. Mua hoa cuối tuần. Nhớ mang theo quyển sổ xanh.',
-        //         'labels' => ['Cá nhân'],
-        //         'updated' => 'Hôm nay, 09:42',
-        //         'pinned' => true,
-        //         'shared' => true,
-        //         'locked' => false,
-        //         'image' => false,
-        //     ],
-        //     [
-        //         'id' => 3,
-        //         'title' => 'Lời nhắc cho riêng mình',
-        //         'content' => 'Mỗi bước nhỏ đều đáng được ghi nhận. Hãy dành thời gian nghỉ ngơi và đừng quên tự hào về hành trình của mình.',
-        //         'labels' => ['Riêng tư', 'Cảm hứng'],
-        //         'updated' => 'Hôm qua',
-        //         'pinned' => false,
-        //         'shared' => false,
-        //         'locked' => true,
-        //         'image' => false,
-        //     ],
-        //     [
-        //         'id' => 4,
-        //         'title' => 'Bảng cảm hứng — sắc xanh',
-        //         'content' => 'Một vài sắc thái cho dự án sắp tới: xanh cobalt, màu kem ấm và một chấm vàng chanh thật sáng.',
-        //         'labels' => ['Công việc', 'Thiết kế'],
-        //         'updated' => 'Hôm qua',
-        //         'pinned' => false,
-        //         'shared' => true,
-        //         'locked' => false,
-        //         'image' => true,
-        //         'imageStyle' => 'blue',
-        //         'imageAlt' => 'Bảng màu xanh cobalt và vàng chanh',
-        //     ],
-        //     [
-        //         'id' => 5,
-        //         'title' => 'Góc quán quen',
-        //         'content' => 'Quán nhỏ trong con hẻm có cửa sổ đón nắng chiều, cà phê thơm và chiếc bàn gỗ đủ rộng để mở laptop.',
-        //         'labels' => ['Đời sống', 'Địa điểm'],
-        //         'updated' => 'Thứ Hai',
-        //         'pinned' => false,
-        //         'shared' => false,
-        //         'locked' => false,
-        //         'image' => true,
-        //         'imageStyle' => 'warm',
-        //         'imageAlt' => 'Khung cảnh ấm áp của một góc quán quen',
-        //     ],
-        //     [
-        //         'id' => 6,
-        //         'title' => 'Ý tưởng cho buổi thuyết trình',
-        //         'content' => 'Mở đầu bằng một câu hỏi, kể câu chuyện ngắn, rồi để phần minh họa làm công việc của nó. Ít chữ hơn, nhiều khoảng thở hơn.',
-        //         'labels' => ['Công việc', 'Ý tưởng', 'Học tập'],
-        //         'updated' => 'Thứ Hai',
-        //         'pinned' => false,
-        //         'shared' => true,
-        //         'locked' => false,
-        //         'image' => false,
-        //     ],
-        //     [
-        //         'id' => 7,
-        //         'title' => 'Mua sữa',
-        //         'content' => 'Nhớ ghé siêu thị trên đường về.',
-        //         'labels' => ['Cá nhân'],
-        //         'updated' => 'Chủ Nhật',
-        //         'pinned' => false,
-        //         'shared' => false,
-        //         'locked' => false,
-        //         'image' => false,
-        //     ],
-        //     [
-        //         'id' => 8,
-        //         'title' => 'Những điều muốn học',
-        //         'content' => 'Tìm hiểu thêm về nhiếp ảnh phim, học cách làm bánh mì men tự nhiên và thử viết nhật ký mỗi tối. Không cần vội, mỗi lần một chút.',
-        //         'labels' => ['Học tập', 'Cảm hứng'],
-        //         'updated' => 'Thứ Bảy',
-        //         'pinned' => false,
-        //         'shared' => false,
-        //         'locked' => false,
-        //         'image' => false,
-        //     ],
-        //     [
-        //         'id' => 9,
-        //         'title' => 'Mật khẩu két sắt',
-        //         'content' => 'Thông tin riêng tư được bảo vệ trong ghi chú này.',
-        //         'labels' => ['Riêng tư'],
-        //         'updated' => 'Thứ Sáu',
-        //         'pinned' => false,
-        //         'shared' => false,
-        //         'locked' => true,
-        //         'image' => false,
-        //     ],
-        // ];
-        $notes = collect($notes)->map(function ($note) {
+        $unlockedIds = array_map('strval', session('unlocked_note_passwords', []));
+        $notes = collect($notes)->map(function ($note) use ($unlockedIds) {
+            $hasPassword = $note->has_password;
+            $unlocked = $hasPassword && in_array((string) $note->id, $unlockedIds, true);
+            $accessLocked = $hasPassword && ! $unlocked;
             return [
                 'id' => $note->id,
-                'title' => $note->title,
-                'content' => $note->content,
+                'title' => $accessLocked ? 'Locked Note' : $note->title,
+                'content' => $accessLocked ? '' : $note->content,
                 'labels' => [],
                 'updated' => $note->updated_at?->diffForHumans() ?? '',
                 'pinned' => (bool) $note->is_pinned,
                 'shared' => (bool) $note->is_shared,
-                'locked' => false,
+                'locked' => $hasPassword,
+                'unlocked' => $unlocked,
+                'hasPassword' => $hasPassword,
                 'image' => $note->images->isNotEmpty(),
                 'imageStyle' => 'blue',
-                'imageAlt' => 'Ảnh đính kèm',
+                'imageAlt' => 'Attached image',
                 'imagePath' => $note->images->first()?->path,
                 'imageCount' => $note->images->count(),
             ];
@@ -154,13 +60,30 @@
         ksort($labelCounts);
 
         $user = Auth::user();
+
+        $lockIcon = 
+            '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+            </svg>';
+
+function icon($type, $w = 20, $h = 20, $color = 'currentColor', $fill = 'none') {
+    if ($type === 'lock') {
+        return <<<SVG
+<svg xmlns="http://w3.org" fill="{$fill}" width="{$w}" height="{$h}" viewBox="0 0 24 24" stroke-width="1.5" stroke="{$color}" class="size-6">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+</svg>
+SVG;
+    }
+    return '';
+}
+
     @endphp
 
-    <nav class="topbar" aria-label="Điều hướng chính">
+    <nav class="topbar" aria-label="Main navigation">
         <div class="topbar-brand">
             
             {{-- Sidebar Button --}}
-            <button class="icon-button mobile-menu-button" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobileSidebar" aria-controls="mobileSidebar" aria-label="Mở danh mục">
+            <button class="icon-button mobile-menu-button" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobileSidebar" aria-controls="mobileSidebar" aria-label="Open categories">
                 
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" width="25" height="25" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
@@ -171,7 +94,7 @@
             {{-- Brand --}}
             <a class="d-inline-flex align-items-center gap-2"
                href="{{ url('/') }}"
-               aria-label="GhiChú - Trang chủ">
+               aria-label="NoteApp - Home">
 
                 {{-- Brand Icon --}}
                 <span class="gc-brand-icon" aria-hidden="true">
@@ -203,7 +126,7 @@
         <div class="topbar-actions">
 
             {{-- Change Layout --}}
-            <div class="view-switch" role="group" aria-label="Kiểu hiển thị ghi chú">
+            <div class="view-switch" role="group" aria-label="Note view options">
                 <button class="icon-button view-option is-active" type="button" data-view="grid" aria-label="Show in grid view" aria-pressed="true">
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" width="20" height="20" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-6">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" />
@@ -219,7 +142,7 @@
             </div>
 
             {{-- Change Theme --}}
-            <button id="themeToggle" class="icon-button theme-toggle" type="button" aria-label="Chuyển sang giao diện sáng" title="Đổi giao diện">
+            <button id="themeToggle" class="icon-button theme-toggle" type="button" aria-label="Switch to light theme" title="Change theme">
                 
                 <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" fill="none" width="20" height="20" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-6">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z" />
@@ -349,19 +272,19 @@
     </div>
 
     <div class="workspace">
-        <aside class="sidebar sidebar-desktop" aria-label="Danh mục ghi chú">
+        <aside class="sidebar sidebar-desktop" aria-label="Note categories">
             <div class="sidebar-inner">
-                <p class="sidebar-caption">KHÔNG GIAN CỦA BẠN</p>
+                <p class="sidebar-caption">YOUR SPACE</p>
                 <button class="sidebar-link is-selected" type="button" data-filter="all">
-                    <i class="bi bi-journal-text"></i><span>Tất cả note</span><span class="sidebar-count">{{ count($notes) }}</span>
+                    <i class="bi bi-journal-text"></i><span>All Notes</span><span class="sidebar-count">{{ count($notes) }}</span>
                 </button>
                 <button class="sidebar-link" type="button" data-filter="shared">
-                    <i class="bi bi-people"></i><span>Được chia sẻ với tôi</span>
+                    <i class="bi bi-people"></i><span>Shared with Me</span>
                 </button>
 
                 <div class="sidebar-section-heading">
-                    <p class="sidebar-caption">NHÃN CỦA BẠN</p>
-                    <button class="tiny-icon-button" type="button" aria-label="Thêm nhãn"><i class="bi bi-plus"></i></button>
+                    <p class="sidebar-caption">YOUR LABELS</p>
+                    <button class="tiny-icon-button" type="button" aria-label="Add label"><i class="bi bi-plus"></i></button>
                 </div>
                 <div class="label-list">
                     @foreach ($labelCounts as $label => $count)
@@ -372,27 +295,27 @@
                     @endforeach
                 </div>
                 <button class="sidebar-link manage-labels" type="button">
-                    <i class="bi bi-sliders2"></i><span>Quản lý nhãn</span>
+                    <i class="bi bi-sliders2"></i><span>Manage Labels</span>
                 </button>
             </div>
         </aside>
 
         <div class="offcanvas offcanvas-start mobile-sidebar" tabindex="-1" id="mobileSidebar" aria-labelledby="mobileSidebarTitle">
             <div class="offcanvas-header">
-                <h2 class="offcanvas-title brand-mark" id="mobileSidebarTitle"><span class="brand-icon"><i class="bi bi-journal-bookmark-fill"></i></span> ghi<span class="brand-accent">chú</span></h2>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Đóng danh mục"></button>
+                <h2 class="offcanvas-title brand-mark" id="mobileSidebarTitle"><span class="brand-icon"><i class="bi bi-journal-bookmark-fill"></i></span> Note<span class="brand-accent">App</span></h2>
+                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close categories"></button>
             </div>
             <div class="offcanvas-body">
-                <p class="sidebar-caption">KHÔNG GIAN CỦA BẠN</p>
-                <button class="sidebar-link is-selected mobile-filter" type="button" data-filter="all" data-bs-dismiss="offcanvas"><i class="bi bi-journal-text"></i><span>Tất cả note</span><span class="sidebar-count">{{ count($notes) }}</span></button>
-                <button class="sidebar-link mobile-filter" type="button" data-filter="shared" data-bs-dismiss="offcanvas"><i class="bi bi-people"></i><span>Được chia sẻ với tôi</span></button>
-                <div class="sidebar-section-heading"><p class="sidebar-caption">NHÃN CỦA BẠN</p></div>
+                <p class="sidebar-caption">YOUR SPACE</p>
+                <button class="sidebar-link is-selected mobile-filter" type="button" data-filter="all" data-bs-dismiss="offcanvas"><i class="bi bi-journal-text"></i><span>All Notes</span><span class="sidebar-count">{{ count($notes) }}</span></button>
+                <button class="sidebar-link mobile-filter" type="button" data-filter="shared" data-bs-dismiss="offcanvas"><i class="bi bi-people"></i><span>Shared with Me</span></button>
+                <div class="sidebar-section-heading"><p class="sidebar-caption">YOUR LABELS</p></div>
                 @foreach ($labelCounts as $label => $count)
                     <button class="sidebar-link label-filter mobile-filter" type="button" data-filter-label="{{ $label }}" data-bs-dismiss="offcanvas">
                         <span class="label-dot label-dot-{{ $loop->index % 5 }}"></span><span>{{ $label }}</span><span class="sidebar-count">{{ $count }}</span>
                     </button>
                 @endforeach
-                <button class="sidebar-link manage-labels" type="button"><i class="bi bi-sliders2"></i><span>Quản lý nhãn</span></button>
+                <button class="sidebar-link manage-labels" type="button"><i class="bi bi-sliders2"></i><span>Manage Labels</span></button>
             </div>
         </div>
 
@@ -400,39 +323,55 @@
             <section class="notes-section" aria-labelledby="notesHeading">
                 <div class="section-toolbar">
                     <div>
-                        <p class="eyebrow section-eyebrow">BẢN ĐỒ Ý TƯỞNG CỦA BẠN</p>
-                        <h2 id="notesHeading">Ghi chú <span id="activeFilterLabel">gần đây</span><span class="section-period">,</span></h2>
+                        <p class="eyebrow section-eyebrow">YOUR IDEA MAP</p>
+                        <h2 id="notesHeading">Notes <span id="activeFilterLabel">recent</span><span class="section-period">,</span></h2>
                     </div>
-                    <button class="button-quiet sort-button" type="button" aria-label="Sắp xếp ghi chú">
-                        <i class="bi bi-arrow-down-up"></i><span>Mới cập nhật</span>
+                    <button class="button-quiet sort-button" type="button" aria-label="Sort notes">
+                        <i class="bi bi-arrow-down-up"></i><span>Recently Updated</span>
                     </button>
                 </div>
 
                 <div class="notes-results" id="notesResults" data-view="grid">
-                    @foreach ([['name' => 'Đã ghim', 'notes' => $pinnedNotes, 'key' => 'pinned'], ['name' => 'Khác', 'notes' => $otherNotes, 'key' => 'other']] as $group)
+                    @foreach ([['name' => 'Pinned', 'notes' => $pinnedNotes, 'key' => 'pinned'], ['name' => 'Other', 'notes' => $otherNotes, 'key' => 'other']] as $group)
                         <section class="note-group" data-group="{{ $group['key'] }}" aria-label="{{ $group['name'] }}">
                             <h3 class="group-title"><span>{{ $group['name'] }}</span><span class="group-rule"></span></h3>
+                            
                             <div class="note-grid">
                                 @foreach ($group['notes'] as $note)
-                                    <article class="note-card{{ $note['locked'] ? ' note-card-locked' : '' }}" data-note-id="{{ $note['id'] }}" data-search="{{ $note['title'] }} {{ $note['content'] }}" data-labels="{{ implode('|', $note['labels']) }}" data-shared="{{ $note['shared'] ? 'true' : 'false' }}" data-pinned="{{ $note['pinned'] ? 'true' : 'false' }}" data-pin-url="{{ route('notes.pin', $note['id']) }}" data-update-url="{{ route('notes.update', $note['id']) }}" data-delete-url="{{ route('notes.destroy', $note['id']) }}" data-title="{{ $note['title'] }}" data-content="{{ $note['content'] }}">
+                                    <article class="note-card{{ $note['locked'] ? ' note-card-locked' : '' }}" data-note-id="{{ $note['id'] }}" data-search="{{ $note['title'] }} {{ $note['content'] }}" data-labels="{{ implode('|', $note['labels']) }}" data-shared="{{ $note['shared'] ? 'true' : 'false' }}" data-pinned="{{ $note['pinned'] ? 'true' : 'false' }}" data-locked="{{ $note['locked'] ? 'true' : 'false' }}" data-unlocked="{{ $note['unlocked'] ? 'true' : 'false' }}" data-has-password="{{ $note['hasPassword'] ? 'true' : 'false' }}" data-pin-url="{{ route('notes.pin', $note['id']) }}" data-update-url="{{ route('notes.update', $note['id']) }}" data-delete-url="{{ route('notes.destroy', $note['id']) }}" data-title="{{ $note['title'] }}" data-content="{{ $note['content'] }}">
+                                        
+                                        {{-- Lock Overlay --}}
+                                        @if ($note['locked'])
+                                            <div class="locked-note-overlay" aria-hidden="true">
+                                                <span class="locked-note-symbol">{!! icon('lock', $w=18, $h=18) !!}</i></span>
+                                                <span>{{ $note['unlocked'] ? 'Password-protected note' : 'Enter your password to unlock' }}</span>
+                                            </div>
+                                        @endif
+
+                                        {{-- Thumbnail --}}
                                         @if ($note['image'])
-                                            <div class="note-thumbnail" role="img" aria-label="{{ $note['imageAlt'] }}">
+                                            <div class="note-thumbnail {{ $note['locked'] ? 'blur' : '' }}" role="img" aria-label="{{ $note['imageAlt'] }}">
                                                 <img src="{{ asset('storage/' . $note['imagePath']) }}" alt="{{ $note['imageAlt'] }}" class="note-thumbnail-image">
                                                 @if ($note['imageCount'] > 1)
                                                     <span class="note-image-count">+{{ $note['imageCount'] - 1 }}</span>
                                                 @endif
                                             </div>
                                         @endif
-                                        <div class="note-card-content">
-                                            <div class="note-meta-icons" aria-label="Trạng thái ghi chú">
-                                                @if ($note['pinned'])<span class="status-icon status-pinned" title="Đã ghim" aria-label="Đã ghim"><i class="bi bi-pin-angle-fill"></i></span>@endif
-                                                @if ($note['shared'])<span class="status-icon" title="Đã chia sẻ" aria-label="Đã chia sẻ"><i class="bi bi-people-fill"></i></span>@endif
-                                                @if ($note['locked'])<span class="status-icon lock-status" title="Được khóa" aria-label="Được khóa"><i class="bi bi-lock-fill"></i></span>@endif
+                                        
+                                        {{-- Body --}}
+                                        <div class="note-card-content {{ $note['locked'] ? 'blur' : '' }}">
+                                            
+                                            <div class="note-meta-icons" aria-label="Note status">
+                                                @if ($note['pinned'])<span class="status-icon status-pinned" title="Pinned" aria-label="Pinned"><i class="bi bi-pin-angle-fill"></i></span>@endif
+                                                @if ($note['shared'])<span class="status-icon" title="Shared" aria-label="Shared"><i class="bi bi-people-fill"></i></span>@endif
+                                                @if ($note['locked'])<span class="status-icon lock-status" title="Password protected" aria-label="Password protected"><i class="bi bi-lock-fill"></i></span>@endif
                                             </div>
+
                                             <div class="note-copy">
                                                 <h3 class="note-title">{{ $note['title'] }}</h3>
-                                                <p class="note-excerpt">{{ $note['locked'] ? 'Nội dung đã được ẩn để bảo vệ riêng tư.' : $note['content'] }}</p>
+                                                <p class="note-excerpt">{{ $note['content'] }}</p>
                                             </div>
+
                                             <div class="note-footer">
                                                 <div class="note-labels">
                                                     @foreach ($note['labels'] as $label)
@@ -442,9 +381,10 @@
                                                 <span class="note-updated">{{ $note['updated'] }}</span>
                                             </div>
                                             <div class="note-hover-actions">
-                                                <button class="quick-action pin-note" type="button" aria-label="{{ $note['pinned'] ? 'Bỏ ghim ghi chú' : 'Ghim ghi chú' }}" title="{{ $note['pinned'] ? 'Bỏ ghim' : 'Ghim' }}"><i class="bi {{ $note['pinned'] ? 'bi-pin-angle-fill' : 'bi-pin-angle' }}"></i></button>
-                                                <button class="quick-action edit-note" type="button" aria-label="Sửa ghi chú" title="Sửa"><i class="bi bi-pencil"></i></button>
-                                                <button class="quick-action delete-note" type="button" aria-label="Xóa ghi chú" title="Xóa"><i class="bi bi-trash3"></i></button>
+                                                <button class="quick-action pin-note" type="button" aria-label="{{ $note['pinned'] ? 'Unpin note' : 'Pin note' }}" title="{{ $note['pinned'] ? 'Unpin' : 'Pin' }}"><i class="bi {{ $note['pinned'] ? 'bi-pin-angle-fill' : 'bi-pin-angle' }}"></i></button>
+                                                <button class="quick-action lock-note" type="button" aria-label="{{ $note['hasPassword'] ? 'Manage note password' : 'Lock note' }}" title="{{ $note['hasPassword'] ? 'Change or remove password' : 'Lock note' }}">{!! icon('lock', $w=15, $h=15) !!}</button>
+                                                <button class="quick-action edit-note" type="button" aria-label="Edit note" title="Edit"><i class="bi bi-pencil"></i></button>
+                                                <button class="quick-action delete-note" type="button" aria-label="Delete note" title="Delete"><i class="bi bi-trash3"></i></button>
                                             </div>
                                         </div>
                                     </article>
@@ -481,7 +421,7 @@
 
     </button>
 
-    {{-- Create Note Tab --}}
+    {{-- Create Note Dialog --}}
     <div class="modal fade" id="editorModal" tabindex="-1" aria-labelledby="editorTitle" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered editor-dialog">
             
@@ -489,7 +429,33 @@
                 
                 {{-- Header --}}
                 <div class="modal-header">
-                    <span class="editor-kicker ms-auto" id="editorModalTitle">
+                    <div class="dropdown editor-actions-menu d-none" id="editorActionsMenu">
+                        <button class="icon-button" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Note options">
+                            <i class="bi bi-list"></i>
+                        </button>
+                        <ul class="dropdown-menu editor-dropdown-menu">
+                            <li>
+                                <button class="dropdown-item" type="button" id="editorPinAction">
+                                    <i class="bi bi-pin-angle"></i>
+                                    <span id="editorPinActionText">Pin note</span>
+                                </button>
+                            </li>
+                            <li>
+                                <button class="dropdown-item" type="button" id="editorLockAction">
+                                    <i class="bi bi-lock" id="editorLockActionIcon"></i>
+                                    <span id="editorLockActionText">Unlock note</span>
+                                </button>
+                            </li>
+                            <li>
+                                <button class="dropdown-item editor-delete-action" type="button" id="editorDeleteAction">
+                                    <i class="bi bi-trash3"></i>
+                                    <span>Delete note</span>
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+
+                    <span class="editor-kicker" id="editorModalTitle">
                         Add New Note
                     </span>
 
@@ -516,7 +482,7 @@
                     <div class="note-image-picker">
                         <label for="noteImages" class="note-image-picker-label">
                             <i class="bi bi-image"></i>
-                            Thêm ảnh
+                            Add images
                         </label>
                         <input id="noteImages" type="file" accept="image/jpeg,image/png,image/webp" multiple>
                     </div>
@@ -533,11 +499,62 @@
         </div>
     </div>
 
-    <div id="imageViewer" class="image-viewer d-none" role="dialog" aria-modal="true" aria-label="Xem ảnh">
-        <button id="closeImageViewer" class="image-viewer-close" type="button" aria-label="Đóng ảnh">
+    <div id="imageViewer" class="image-viewer d-none" role="dialog" aria-modal="true" aria-label="Image viewer">
+        <button id="closeImageViewer" class="image-viewer-close" type="button" aria-label="Close image">
             <i class="bi bi-x-lg"></i>
         </button>
-        <img id="imageViewerContent" src="" alt="Ảnh được phóng to">
+        <img id="imageViewerContent" src="" alt="Enlarged image">
+    </div>
+
+    {{-- Lock Note Dialog --}}
+    <div class="modal fade" id="noteLockModal" tabindex="-1" aria-labelledby="noteLockTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered lock-dialog">
+            <form class="modal-content lock-modal" id="noteLockForm">
+                
+                {{-- Header --}}
+                <div class="modal-header">
+                    <h2 class="editor-kicker ms-auto" id="noteLockTitle"></h2>
+                    <button type="button" class="icon-button ms-auto" data-bs-dismiss="modal" aria-label="Close">
+                        <i class="bi bi-x-lg"></i>
+                    </button>
+                </div>
+
+                {{-- Content --}}
+                <div class="modal-body">
+                    <p id="noteLockDescription">Set a password to protect this note.</p>
+
+                    <div id="oldPasswordField" class="lock-field d-none">
+                        <label for="oldNotePassword">Current password</label>
+                        <input id="oldNotePassword" type="password" autocomplete="current-password">
+                    </div>
+
+                    <div id="currentPasswordField" class="lock-field d-none">
+                        <label for="notePassword">Note password</label>
+                        <input id="notePassword" type="password" autocomplete="current-password">
+                    </div>
+
+                    <div id="newPasswordFields">
+                        <div class="lock-field">
+                            <label for="newNotePassword">New password</label>
+                            <input id="newNotePassword" type="password" autocomplete="new-password">
+                        </div>
+
+                        <div class="lock-field">
+                            <label for="confirmNotePassword">Confirm new password</label>
+                            <input id="confirmNotePassword" type="password" autocomplete="new-password">
+                        </div>
+                    </div>
+
+                    <div id="noteLockError" class="lock-error d-none" role="alert"></div>
+                </div>
+
+                <div class="modal-footer lock-actions">
+                    <button id="disableNoteLock" class="button-secondary d-none" type="button">Remove password</button>
+                    <button id="changeNotePassword" class="button-secondary d-none" type="button">Change password</button>
+                    <button id="submitNoteLock" class="button-primary" type="submit">Confirm</button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteTitle" aria-hidden="true">
@@ -545,11 +562,11 @@
             <div class="modal-content delete-modal">
                 <div class="modal-body text-center">
                     <span class="delete-symbol"><i class="bi bi-trash3"></i></span>
-                    <h2 id="deleteTitle">Xóa ghi chú này?</h2>
-                    <p>Ghi chú sẽ được gỡ khỏi danh sách này.</p>
+                    <h2 id="deleteTitle">Delete this note?</h2>
+                    <p>This note will be removed from this list.</p>
                     <div class="delete-actions">
-                        <button class="button-secondary" type="button" data-bs-dismiss="modal">Giữ lại</button>
-                        <button class="button-danger" type="button" id="confirmDelete">Xóa ghi chú</button>
+                        <button class="button-secondary" type="button" data-bs-dismiss="modal">Keep note</button>
+                        <button class="button-danger" type="button" id="confirmDelete">Delete note</button>
                     </div>
                 </div>
             </div>

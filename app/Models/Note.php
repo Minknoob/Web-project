@@ -19,6 +19,10 @@ class Note extends Model
         'password',
     ];
 
+    protected $hidden = ['password'];
+
+    protected $appends = ['has_password'];
+
     protected function casts(): array
     {
         return [

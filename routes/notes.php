@@ -11,6 +11,11 @@ Route::middleware('auth')->group(function () {
     Route::put('/notes/{note}', [NoteController::class, 'update'])->name('notes.update');
     Route::delete('/notes/{note}', [NoteController::class, 'destroy'])->name('notes.destroy');
     Route::post('/notes/{note}/pin', [NoteController::class, 'togglePin'])->name('notes.pin');
+    Route::post('/notes/{note}/lock', [NoteController::class, 'lock'])->name('notes.lock');
+    Route::put('/notes/{note}/lock', [NoteController::class, 'changePassword'])->name('notes.lock.change');
+    Route::post('/notes/{note}/unlock-check', [NoteController::class, 'unlockCheck'])->name('notes.unlock-check');
+    Route::post('/notes/{note}/unlock-session/clear', [NoteController::class, 'clearUnlockSession'])->name('notes.unlock-session.clear');
+    Route::delete('/notes/{note}/lock', [NoteController::class, 'unlock'])->name('notes.lock.remove');
     Route::post('/notes/{note}/images', [NoteImageController::class, 'store'])->name('notes.images.store');
     Route::delete('/notes/{note}/images/{image}', [NoteImageController::class, 'destroy'])->name('notes.images.destroy');
 });

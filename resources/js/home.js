@@ -21,6 +21,9 @@ $(function () {
     let pendingImageFiles = [];
     let pendingImageUrls = [];
     let imageViewerTrigger = null;
+    let lockCard = null;
+    let lockMode = '';
+    let pendingLockedAction = null;
 
     function noteUrl(templateName, noteId, imageId) {
         let url = $('meta[name="' + templateName + '"]').attr('content')
@@ -61,7 +64,7 @@ $(function () {
         try {
             localStorage.setItem(themeKey, theme);
         } catch (error) {
-            console.warn('Không thể lưu giao diện đã chọn.', error);
+            console.warn('Unable to save the selected theme.', error);
         }
     }
 
@@ -75,7 +78,7 @@ $(function () {
         try {
             localStorage.setItem(viewKey, selectedView);
         } catch (error) {
-            console.warn('Không thể lưu kiểu hiển thị đã chọn.', error);
+            console.warn('Unable to save the selected view.', error);
         }
     }
 
@@ -85,17 +88,17 @@ $(function () {
         $results.toggleClass('d-none', isEmpty);
         if (isEmpty) {
             const hasSearch = String($search.val() || '').trim().length > 0;
-            $('#emptyTitle').text(hasSearch ? 'Chưa tìm thấy ghi chú' : 'Chưa có ghi chú nào');
+            $('#emptyTitle').text(hasSearch ? 'No notes found' : "You don't have any notes yet");
             $
 
             $('#emptyDescription').text(hasSearch
-                ? 'Thử từ khóa khác hoặc chọn một nhãn để tìm nhanh hơn.'
-                : 'Bắt đầu viết điều đầu tiên để lưu lại ý tưởng của bạn nhé.');
+                ? 'Try another keyword or choose a label to narrow your search.'
+                : 'Write your first note to capture an idea.');
         }
     }
 
     function filterNotes() {
-        const query = String($search.val() || '').trim().toLocaleLowerCase('vi');
+        const query = String($search.val() || '').trim().toLocaleLowerCase('en');
         $results.find('.note-card').each(function () {
             const $card = $(this);
             const labels = String($card.data('labels') || '').split('|');
@@ -122,7 +125,7 @@ $(function () {
             $('#activeFilterLabel').text(activeLabel);
         } else {
             $('.sidebar-link[data-filter="' + activeFilter + '"]').addClass('is-selected');
-            $('#activeFilterLabel').text(activeFilter === 'shared' ? 'được chia sẻ' : 'gần đây');
+            $('#activeFilterLabel').text(activeFilter === 'shared' ? 'shared with me' : 'recent');
         }
         filterNotes();
     }
@@ -178,8 +181,8 @@ $(function () {
                         return;
                     }
 
-                    console.error('Không thể tìm kiếm ghi chú.', error);
-                    window.alert(error.response?.data?.message || 'Không thể tìm kiếm ghi chú. Vui lòng thử lại.');
+                    console.error('Unable to search notes.', error);
+                    window.alert(error.response?.data?.message || 'Unable to search notes. Please try again.');
                 });
         }, 300);
     });
@@ -202,23 +205,142 @@ $(function () {
             .then(function (response) {
                 const pinned = response.data.pinned;
                 $card.attr('data-pinned', pinned ? 'true' : 'false');
-                $card.find('.pin-note').attr('aria-label', pinned ? 'Bỏ ghim ghi chú' : 'Ghim ghi chú');
+                $card.find('.pin-note').attr('aria-label', pinned ? 'Unpin note' : 'Pin note');
                 $card.find('.pin-note .bi').toggleClass('bi-pin-angle', !pinned).toggleClass('bi-pin-angle-fill', pinned);
                 $card.find('.note-meta-icons .status-pinned').remove();
                 if (pinned) {
-                    $card.find('.note-meta-icons').prepend('<span class="status-icon status-pinned" title="Đã ghim" aria-label="Đã ghim"><i class="bi bi-pin-angle-fill"></i></span>');
+                    $card.find('.note-meta-icons').prepend('<span class="status-icon status-pinned" title="Pinned" aria-label="Pinned"><i class="bi bi-pin-angle-fill"></i></span>');
                 }
                 moveCardToGroup($card);
             })
             .catch(function (error) {
-                console.error('Không thể cập nhật trạng thái ghim.', error);
-                window.alert(error.response?.data?.message || 'Không thể ghim ghi chú.');
+                console.error('Unable to update the pinned status.', error);
+                window.alert(error.response?.data?.message || 'Unable to pin the note.');
             });
     });
 
-    $('.delete-note').on('click', function () {
-        cardToDelete = $(this).closest('.note-card');
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).show();
+    function openLockModal($card, mode) {
+        lockCard = $card;
+        lockMode = mode;
+        $('#noteLockError').addClass('d-none').text('');
+        $('#oldNotePassword, #notePassword, #newNotePassword, #confirmNotePassword').val('');
+
+        const hasPassword = $card.attr('data-has-password') === 'true';
+        $('#oldPasswordField').toggleClass('d-none', mode !== 'change');
+        $('#currentPasswordField').toggleClass('d-none', mode !== 'unlock' && mode !== 'disable');
+        $('#newPasswordFields').toggleClass('d-none', mode === 'unlock' || mode === 'disable');
+        $('#disableNoteLock').toggleClass('d-none', mode !== 'manage');
+        $('#changeNotePassword').toggleClass('d-none', mode !== 'manage');
+
+        if (mode === 'unlock') {
+            $('#noteLockTitle').text('Unlock note');
+            $('#noteLockDescription').text('Enter the note password to view and edit this note.');
+            $('#submitNoteLock').text('Unlock');
+        } else if (mode === 'disable') {
+            $('#noteLockTitle').text('Remove password');
+            $('#noteLockDescription').text('Enter the current password to remove protection.');
+            $('#submitNoteLock').text('Remove password');
+        } else if (mode === 'change') {
+            $('#noteLockTitle').text('Change note password');
+            $('#noteLockDescription').text('Verify your current password and enter a new one.');
+            $('#submitNoteLock').text('Change password');
+        } else if (mode === 'manage') {
+            $('#noteLockTitle').text('Note password');
+            $('#noteLockDescription').text('This note is protected by a password.');
+            $('#submitNoteLock').addClass('d-none');
+        } else {
+            $('#noteLockTitle').text('Protect note');
+            $('#noteLockDescription').text('Enter a new password and confirm it.');
+            $('#submitNoteLock').text('Protect note');
+        }
+
+        if (mode === 'enable') {
+            $('#submitNoteLock').removeClass('d-none');
+        } else if (mode !== 'manage') {
+            $('#submitNoteLock').removeClass('d-none');
+        }
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('noteLockModal')).show();
+    }
+
+    function requireUnlocked($card, action) {
+        if ($card.attr('data-has-password') !== 'true' || $card.attr('data-unlocked') === 'true') {
+            action();
+            return;
+        }
+        pendingLockedAction = action;
+        openLockModal($card, 'unlock');
+    }
+
+    $('.lock-note').on('click', function (event) {
+        event.stopPropagation();
+        const $card = $(this).closest('.note-card');
+        openLockModal($card, $card.attr('data-has-password') === 'true' ? 'manage' : 'enable');
+    });
+
+    $('#changeNotePassword').on('click', function () {
+        openLockModal(lockCard, 'change');
+    });
+
+    $('#disableNoteLock').on('click', function () {
+        openLockModal(lockCard, 'disable');
+    });
+
+    $('.delete-note').on('click', function (event) {
+        event.stopPropagation();
+        const $card = $(this).closest('.note-card');
+        requireUnlocked($card, function () {
+            cardToDelete = $card;
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).show();
+        });
+    });
+
+    $('#editorPinAction').on('click', function () {
+        if (!editingNote?.card) return;
+        const $card = editingNote.card;
+        axios.post($card.data('pin-url'))
+            .then(function (response) {
+                const pinned = response.data.pinned;
+                $card.attr('data-pinned', pinned ? 'true' : 'false');
+                $card.find('.pin-note').attr('aria-label', pinned ? 'Unpin note' : 'Pin note');
+                $card.find('.pin-note .bi')
+                    .toggleClass('bi-pin-angle', !pinned)
+                    .toggleClass('bi-pin-angle-fill', pinned);
+                $card.find('.note-meta-icons .status-pinned').remove();
+                if (pinned) {
+                    $card.find('.note-meta-icons').prepend(
+                        '<span class="status-icon status-pinned" title="Pinned" aria-label="Pinned"><i class="bi bi-pin-angle-fill"></i></span>'
+                    );
+                }
+                $('#editorPinActionText').text(pinned ? 'Unpin note' : 'Pin note');
+                $('#editorPinAction i')
+                    .toggleClass('bi-pin-angle', !pinned)
+                    .toggleClass('bi-pin-angle-fill', pinned);
+                moveCardToGroup($card);
+            })
+            .catch(function (error) {
+                window.alert(error.response?.data?.message || 'Unable to pin the note.');
+            });
+    });
+
+    $('#editorLockAction').on('click', function () {
+        if (!editingNote?.card) return;
+        const $card = editingNote.card;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).hide();
+        window.setTimeout(function () {
+            openLockModal(
+                $card,
+                $card.attr('data-has-password') === 'true' ? 'disable' : 'enable'
+            );
+        }, 150);
+    });
+
+    $('#editorDeleteAction').on('click', function () {
+        if (!editingNote?.card) return;
+        cardToDelete = editingNote.card;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).hide();
+        window.setTimeout(function () {
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).show();
+        }, 150);
     });
 
     function openEditModal($card) {
@@ -227,11 +349,22 @@ $(function () {
             card: $card,
             updateUrl: $card.data('update-url')
         };
+        $('#editorActionsMenu').removeClass('d-none');
+        const isPinned = $card.attr('data-pinned') === 'true';
+        $('#editorPinActionText').text(isPinned ? 'Unpin note' : 'Pin note');
+        $('#editorPinAction i')
+            .toggleClass('bi-pin-angle', !isPinned)
+            .toggleClass('bi-pin-angle-fill', isPinned);
+        const hasPassword = $card.attr('data-has-password') === 'true';
+        $('#editorLockActionText').text(hasPassword ? 'Unlock note' : 'Protect note');
+        $('#editorLockActionIcon')
+            .toggleClass('bi-lock', !hasPassword)
+            .toggleClass('bi-unlock', hasPassword);
         $('#editorModalTitle').text('Edit Note');
         $('#editorNoteTitle').val($card.data('title') || '');
         $('#editorNoteContent').val($card.data('content') || '');
         $('#saveNote').text('Save');
-        $('#autosaveStatus').text('Chỉnh sửa ghi chú');
+        $('#autosaveStatus').text('Editing note');
         clearPendingImages();
         loadExistingImages($card.data('note-id'));
         window.clearTimeout(saveTimer);
@@ -250,25 +383,25 @@ $(function () {
                     });
                     $('<img>', {
                         src: image.url,
-                        alt: 'Ảnh đính kèm ghi chú',
+                        alt: 'Attached note image',
                         class: 'image-preview-trigger',
                         tabindex: 0,
                         role: 'button',
-                        'aria-label': 'Mở ảnh kích thước lớn'
+                        'aria-label': 'Open image at full size'
                     }).appendTo($item);
                     $('<button>', {
                         type: 'button',
                         class: 'note-image-remove remove-existing-note-image',
                         text: '×',
-                        'aria-label': 'Xóa ảnh'
+                        'aria-label': 'Delete image'
                     }).appendTo($item);
                     $item.appendTo('#existingNoteImages');
                 });
                 updateImagesFrameVisibility();
             })
             .catch(function (error) {
-                console.error('Không thể tải ảnh ghi chú.', error);
-                $('#autosaveStatus').text('Không thể tải ảnh đính kèm.');
+                console.error('Unable to load note images.', error);
+                $('#autosaveStatus').text('Unable to load attached images.');
             });
     }
 
@@ -278,12 +411,12 @@ $(function () {
             return !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024;
         });
         if (invalidFile) {
-            window.alert('Chỉ nhận ảnh JPG, PNG, WebP có dung lượng tối đa 5 MB mỗi ảnh.');
+            window.alert('Only JPG, PNG, or WebP images up to 5 MB each are allowed.');
             this.value = '';
             return;
         }
         if (pendingImageFiles.length + files.length > 10) {
-            window.alert('Mỗi ghi chú chỉ được đính kèm tối đa 10 ảnh.');
+            window.alert('Each note can have up to 10 images.');
             this.value = '';
             return;
         }
@@ -308,17 +441,17 @@ $(function () {
             });
             $('<img>', {
                 src: imageUrl,
-                alt: 'Ảnh xem trước',
+                alt: 'Image preview',
                 class: 'image-preview-trigger',
                 tabindex: 0,
                 role: 'button',
-                'aria-label': 'Mở ảnh kích thước lớn'
+                'aria-label': 'Open image at full size'
             }).appendTo($item);
             $('<button>', {
                 type: 'button',
                 class: 'note-image-remove remove-pending-note-image',
                 text: '×',
-                'aria-label': 'Bỏ ảnh này'
+                'aria-label': 'Remove this image'
             }).appendTo($item);
             $preview.append($item);
         });
@@ -345,8 +478,8 @@ $(function () {
                 updateImagesFrameVisibility();
             })
             .catch(function (error) {
-                console.error('Không thể xóa ảnh ghi chú.', error);
-                window.alert(error.response?.data?.message || 'Không thể xóa ảnh.');
+                console.error('Unable to delete note image.', error);
+                window.alert(error.response?.data?.message || 'Unable to delete the image.');
                 $item.find('.note-image-remove').prop('disabled', false);
             });
     });
@@ -407,7 +540,10 @@ $(function () {
 
     $('.edit-note').on('click', function (event) {
         event.stopPropagation();
-        openEditModal($(this).closest('.note-card'));
+        const $card = $(this).closest('.note-card');
+        requireUnlocked($card, function () {
+            openEditModal($card);
+        });
     });
 
     $('.note-hover-actions').on('click', function (event) {
@@ -415,7 +551,85 @@ $(function () {
     });
 
     $('.note-card').on('click', function () {
-        openEditModal($(this));
+        const $card = $(this);
+        requireUnlocked($card, function () {
+            openEditModal($card);
+        });
+    });
+
+    $('#noteLockForm').on('submit', function (event) {
+        event.preventDefault();
+        if (!lockCard) return;
+
+        const noteId = lockCard.data('note-id');
+        let url;
+        let method;
+        let payload = {};
+
+        if (lockMode === 'unlock') {
+            url = noteUrl('note-unlock-check-url-template', noteId);
+            method = axios.post;
+            payload.password = $('#notePassword').val();
+        } else if (lockMode === 'enable') {
+            url = noteUrl('note-lock-url-template', noteId);
+            method = axios.post;
+            payload.password = $('#newNotePassword').val();
+            payload.password_confirmation = $('#confirmNotePassword').val();
+        } else if (lockMode === 'change') {
+            url = noteUrl('note-lock-change-url-template', noteId);
+            method = axios.put;
+            payload.old_password = $('#oldNotePassword').val();
+            payload.password = $('#newNotePassword').val();
+            payload.password_confirmation = $('#confirmNotePassword').val();
+        } else if (lockMode === 'disable') {
+            url = noteUrl('note-lock-remove-url-template', noteId);
+            method = axios.delete;
+            payload.password = $('#notePassword').val();
+        } else {
+            return;
+        }
+
+        $('#submitNoteLock').prop('disabled', true);
+        const request = lockMode === 'disable'
+            ? axios.delete(url, { data: payload })
+            : method(url, payload);
+
+        request
+            .then(function (response) {
+                if (lockMode === 'unlock') {
+                    lockCard.attr('data-unlocked', 'true');
+                    lockCard.attr('data-title', response.data.note.title || '');
+                    lockCard.attr('data-content', response.data.note.content || '');
+                    lockCard.attr('data-search', (response.data.note.title || '') + ' ' + (response.data.note.content || ''));
+                    lockCard.find('.note-title').text(response.data.note.title || 'hello');
+                    lockCard.find('.note-excerpt').text(response.data.note.content || '');
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('noteLockModal')).hide();
+                    if (pendingLockedAction) {
+                        const action = pendingLockedAction;
+                        pendingLockedAction = null;
+                        action();
+                    }
+                } else {
+                    window.location.reload();
+                }
+            })
+            .catch(function (error) {
+                const errors = error.response?.data?.errors;
+                const message = errors
+                    ? Object.values(errors)[0][0]
+                    : (error.response?.data?.message || 'Unable to update note password settings.');
+                $('#noteLockError').text(message).removeClass('d-none');
+            })
+            .finally(function () {
+                $('#submitNoteLock').prop('disabled', false);
+            });
+    });
+
+    $('#noteLockModal').on('hidden.bs.modal', function () {
+        if (lockMode === 'unlock') {
+            pendingLockedAction = null;
+        }
+        $('#noteLockError').addClass('d-none').text('');
     });
 
     $('#confirmDelete').on('click', function () {
@@ -428,8 +642,8 @@ $(function () {
                     window.location.reload();
                 })
                 .catch(function (error) {
-                    console.error('Không thể xóa ghi chú.', error);
-                    window.alert(error.response?.data?.message || 'Không thể xóa ghi chú.');
+                    console.error('Unable to delete note.', error);
+                    window.alert(error.response?.data?.message || 'Unable to delete the note.');
                 });
         }
     });
@@ -451,7 +665,7 @@ $(function () {
             .then(function (response) {
                 const noteId = editingNote ? editingNote.id : response.data.note?.id;
                 if (!noteId) {
-                    throw new Error('Không nhận được ID ghi chú sau khi lưu.');
+                    throw new Error('The note ID was not returned after saving.');
                 }
 
                 if (!editingNote) {
@@ -483,7 +697,7 @@ $(function () {
             .catch(function (error) {
                 const message = error.response?.data?.message
                     || (error.response?.data?.errors ? Object.values(error.response.data.errors)[0][0] : null)
-                    || 'Không thể lưu ghi chú.';
+                    || 'Unable to save the note.';
                 $('#autosaveStatus').text(message);
             })
             .finally(function () {
@@ -492,7 +706,9 @@ $(function () {
     });
 
     $('.create-note-trigger').on('click', function () {
+        window.clearTimeout(autosaveTimer);
         editingNote = null;
+        $('#editorActionsMenu').addClass('d-none');
         $('#editorModalTitle').text('Add New Note');
         $('#saveNote').text('Add');
         $('#existingNoteImages').empty();
@@ -500,7 +716,7 @@ $(function () {
         const draft = readDraft();
         $('#editorNoteTitle').val(draft.title || '');
         $('#editorNoteContent').val(draft.content || '');
-        $('#autosaveStatus').text(draft.title || draft.content ? 'Đã lưu trên thiết bị này' : 'Bản nháp trên thiết bị này');
+        $('#autosaveStatus').text(draft.title || draft.content ? 'Saved on this device' : 'Draft saved on this device');
         bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).show();
     });
 
@@ -508,7 +724,7 @@ $(function () {
         try {
             return JSON.parse(localStorage.getItem(draftKey) || '{}');
         } catch (error) {
-            console.warn('Không thể đọc bản nháp đã lưu.', error);
+            console.warn('Unable to read the saved draft.', error);
             return {};
         }
     }
@@ -520,14 +736,18 @@ $(function () {
         };
         try {
             localStorage.setItem(draftKey, JSON.stringify(draft));
-            $('#autosaveStatus').text('Đã lưu trên thiết bị này');
+            $('#autosaveStatus').text('Saved on this device');
         } catch (error) {
-            $('#autosaveStatus').text('Không thể lưu bản nháp');
-            console.warn('Không thể lưu bản nháp.', error);
+            $('#autosaveStatus').text('Unable to save draft');
+            console.warn('Unable to save draft.', error);
         }
     }
 
     function autosaveNote() {
+        if (!editingNote) {
+            return;
+        }
+
         const payload = {
             title: $('#editorNoteTitle').val(),
             content: $('#editorNoteContent').val(),
@@ -537,43 +757,41 @@ $(function () {
             return;
         }
 
-        $('#autosaveStatus').text('Đang lưu...');
+        $('#autosaveStatus').text('Saving...');
 
-        const request = editingNote
-            ? axios.put(editingNote.updateUrl, payload)
-            : axios.post($('meta[name="note-store-url"]').attr('content'), payload);
-
-        request
-            .then(function (response) {
-                if (!editingNote) {
-                    const note = response.data.note;
-                    editingNote = {
-                        id: note.id,
-                        card: null,
-                        updateUrl: noteUrl('note-update-url-template', note.id),
-                    };
-                    $('#editorModalTitle').text('Edit Note');
-                    $('#saveNote').text('Save');
-                }
+        axios.put(editingNote.updateUrl, payload)
+            .then(function () {
                 window.localStorage.removeItem(draftKey);
-                $('#autosaveStatus').text('Đã lưu');
+                $('#autosaveStatus').text('Saved');
             })
             .catch(function (error) {
-                const message = error.response?.data?.message || 'Không thể lưu ghi chú.';
+                const message = error.response?.data?.message || 'Unable to save the note.';
                 $('#autosaveStatus').text(message);
             });
     }
 
     $('#editorNoteTitle, #editorNoteContent').on('input', function () {
-        $('#autosaveStatus').text('Đang lưu...');
+        $('#autosaveStatus').text('Saving...');
         window.clearTimeout(saveTimer);
         saveTimer = window.setTimeout(saveDraft, 400);
         window.clearTimeout(autosaveTimer);
-        autosaveTimer = window.setTimeout(autosaveNote, 1000);
+        if (editingNote) {
+            autosaveTimer = window.setTimeout(autosaveNote, 1000);
+        }
     });
 
     $('#editorModal').on('hidden.bs.modal', function () {
         window.clearTimeout(saveTimer);
+        window.clearTimeout(autosaveTimer);
+        $('#editorActionsMenu').addClass('d-none');
+        if (editingNote?.card && editingNote.card.attr('data-has-password') === 'true') {
+            axios.post(noteUrl(
+                'note-unlock-session-clear-url-template',
+                editingNote.card.data('note-id')
+            ));
+            editingNote.card.attr('data-unlocked', 'false');
+            editingNote.card.attr('data-locked', 'true');
+        }
         if (justSavedNote) {
             window.localStorage.removeItem(draftKey);
             $('#editorNoteTitle').val('');
@@ -601,7 +819,7 @@ $(function () {
         }
         setView(savedView || 'grid');
     } catch (error) {
-        console.warn('Không thể đọc tùy chọn giao diện đã lưu.', error);
+        console.warn('Unable to read saved display preferences.', error);
         setView('grid');
     }
 

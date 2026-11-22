@@ -719,6 +719,49 @@ body.notes-app {
     user-select: none;
 }
 
+.blur {
+    filter: blur(10px);
+}
+
+.note-card-locked {
+    opacity: .58;
+    filter: saturate(.55);
+}
+
+// .note-card-locked .note-card-content {
+//     background: linear-gradient(
+//         135deg,
+//         rgba(var(--bs-body-bg-rgb, 30, 34, 40), .45),
+//         rgba(var(--bs-body-bg-rgb, 30, 34, 40), .85)
+//     );
+// }
+
+.locked-note-overlay {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 8px;
+    color: var(--notes-text);
+    font-size: 10px;
+    text-align: center;
+}
+
+.locked-note-symbol {
+    display: grid;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    border: 1px solid var(--notes-border-strong);
+    border-radius: 50%;
+    background: var(--notes-surface);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+    font-size: 14px;
+}
+
 .note-footer {
     align-items: flex-end;
     justify-content: space-between;
@@ -1021,6 +1064,45 @@ body.notes-app {
     color: var(--notes-accent);
 }
 
+.editor-actions-menu {
+    margin-right: 10px;
+}
+
+.editor-dropdown-menu {
+    min-width: 190px;
+    padding: 6px;
+    border: 1px solid var(--notes-border-strong);
+    border-radius: 10px;
+    background: var(--notes-surface-raised);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .28);
+}
+
+.editor-dropdown-menu .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-radius: 7px;
+    color: var(--notes-text);
+    font-size: 12px;
+}
+
+.editor-dropdown-menu .dropdown-item i {
+    width: 18px;
+    color: var(--notes-muted);
+    text-align: center;
+}
+
+.editor-dropdown-menu .dropdown-item:hover,
+.editor-dropdown-menu .dropdown-item:focus {
+    background: var(--notes-accent-surface);
+    color: var(--notes-text);
+}
+
+.editor-dropdown-menu .editor-delete-action,
+.editor-dropdown-menu .editor-delete-action i {
+    color: #ef7c7c;
+}
+
 .editor-modal .modal-body {
     display: flex;
     min-height: 280px;
@@ -1193,6 +1275,70 @@ body.notes-app {
     justify-content: space-between;
     padding: 8px 21px;
     border-top: 1px solid var(--notes-border);
+}
+
+.lock-dialog {
+    max-width: 420px;
+}
+
+.modal-backdrop.show {
+    background: rgba(3, 4, 7, .72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+.lock-modal {
+    border: 1px solid var(--notes-border-strong);
+    border-radius: 16px;
+    background: var(--notes-surface);
+    color: var(--notes-text);
+}
+
+.lock-modal .modal-header,
+.lock-modal .modal-footer {
+    border-color: var(--notes-border);
+}
+
+.lock-title {
+    margin: 0;
+    font-size: 16px;
+}
+
+.lock-modal .modal-body > p {
+    color: var(--notes-muted);
+    font-size: 12px;
+}
+
+.lock-field {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+.lock-field label {
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.lock-field input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--notes-border-strong);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--notes-text);
+}
+
+.lock-error {
+    margin-top: 12px;
+    color: #ef7c7c;
+    font-size: 12px;
+}
+
+.lock-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 .autosave-status {
