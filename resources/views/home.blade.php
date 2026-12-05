@@ -1,14 +1,20 @@
 <!doctype html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" data-bs-theme="{{ $prefs['theme'] ?? 'dark' }}"
+      data-note-font="{{ $prefs['font_size'] ?? 'medium' }}"
+      data-note-color="{{ $prefs['note_color'] ?? 'default' }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#030407">
+    <meta name="theme-color" content="{{ ($prefs['theme'] ?? 'dark') === 'light' ? '#f5f6f2' : '#080a0e' }}">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="note-store-url" content="{{ route('notes.store') }}">
+    <meta name="note-offline-url" content="{{ route('notes.offline') }}">
+    <meta name="offline-user-id" content="{{ Auth::id() }}">
     <meta name="notes-index-url" content="{{ route('notes.index') }}">
     <meta name="note-show-url-template" content="{{ route('notes.show', '__NOTE_ID__') }}">
     <meta name="note-update-url-template" content="{{ route('notes.update', '__NOTE_ID__') }}">
+    <meta name="note-delete-url-template" content="{{ route('notes.destroy', '__NOTE_ID__') }}">
+    <meta name="note-pin-url-template" content="{{ route('notes.pin', '__NOTE_ID__') }}">
     <meta name="note-lock-url-template" content="{{ route('notes.lock', '__NOTE_ID__') }}">
     <meta name="note-lock-change-url-template" content="{{ route('notes.lock.change', '__NOTE_ID__') }}">
     <meta name="note-unlock-check-url-template" content="{{ route('notes.unlock-check', '__NOTE_ID__') }}">
@@ -16,49 +22,45 @@
     <meta name="note-lock-remove-url-template" content="{{ route('notes.lock.remove', '__NOTE_ID__') }}">
     <meta name="note-images-store-url-template" content="{{ route('notes.images.store', '__NOTE_ID__') }}">
     <meta name="note-image-delete-url-template" content="{{ route('notes.images.destroy', ['note' => '__NOTE_ID__', 'image' => '__IMAGE_ID__']) }}">
+    <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
     <title>My Notes — Your Space for Ideas</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    @vite(['resources/sass/home.scss', 'resources/js/home.js'])
+    @vite(['resources/sass/home.scss', 'resources/sass/social.scss', 'resources/js/home.js', 'resources/js/social.js'])
     
 </head>
 <body class="notes-app">
     @php
         $unlockedIds = array_map('strval', session('unlocked_note_passwords', []));
-        $notes = collect($notes)->map(function ($note) use ($unlockedIds) {
+        $offlineCacheMode = $offlineCacheMode ?? false;
+        $notes = collect($notes)->map(function ($note) use ($unlockedIds, $offlineCacheMode) {
             $hasPassword = $note->has_password;
-            $unlocked = $hasPassword && in_array((string) $note->id, $unlockedIds, true);
+            $unlocked = $hasPassword && ! $offlineCacheMode
+                && in_array((string) $note->id, $unlockedIds, true);
             $accessLocked = $hasPassword && ! $unlocked;
             return [
                 'id' => $note->id,
                 'title' => $accessLocked ? 'Locked Note' : $note->title,
                 'content' => $accessLocked ? '' : $note->content,
-                'labels' => [],
+                'labels' => $note->labels->map(fn ($label) => ['id' => $label->id, 'name' => $label->name]),
                 'updated' => $note->updated_at?->diffForHumans() ?? '',
+                'updatedAt' => $note->updated_at?->toISOString() ?? '',
                 'pinned' => (bool) $note->is_pinned,
                 'shared' => (bool) $note->is_shared,
                 'locked' => $hasPassword,
                 'unlocked' => $unlocked,
                 'hasPassword' => $hasPassword,
-                'image' => $note->images->isNotEmpty(),
+                'image' => $note->images->isNotEmpty() && ! $hasPassword,
                 'imageStyle' => 'blue',
                 'imageAlt' => 'Attached image',
-                'imagePath' => $note->images->first()?->path,
-                'imageCount' => $note->images->count(),
+                'imagePath' => $hasPassword ? null : $note->images->first()?->path,
+                'imageCount' => $hasPassword ? 0 : $note->images->count(),
             ];
         })->all();
         $pinnedNotes = array_values(array_filter($notes, fn ($note) => $note['pinned']));
         $otherNotes = array_values(array_filter($notes, fn ($note) => ! $note['pinned']));
-        $labelCounts = [];
-        foreach ($notes as $note) {
-            foreach ($note['labels'] as $label) {
-                $labelCounts[$label] = ($labelCounts[$label] ?? 0) + 1;
-            }
-        }
-        ksort($labelCounts);
-
         $user = Auth::user();
 
         $lockIcon = 
@@ -66,16 +68,16 @@
                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
             </svg>';
 
-function icon($type, $w = 20, $h = 20, $color = 'currentColor', $fill = 'none') {
+        $icon = static function ($type, $w = 20, $h = 20, $color = 'currentColor', $fill = 'none') {
     if ($type === 'lock') {
         return <<<SVG
-<svg xmlns="http://w3.org" fill="{$fill}" width="{$w}" height="{$h}" viewBox="0 0 24 24" stroke-width="1.5" stroke="{$color}" class="size-6">
+<svg xmlns="http://www.w3.org/2000/svg" fill="{$fill}" width="{$w}" height="{$h}" viewBox="0 0 24 24" stroke-width="1.5" stroke="{$color}" class="size-6">
     <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
 </svg>
 SVG;
     }
     return '';
-}
+        };
 
     @endphp
 
@@ -120,7 +122,7 @@ SVG;
                 <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
             </svg>
 
-            <input id="noteSearch" type="search" placeholder="Search your notes here..." autocomplete="off" aria-label="Note Search">
+            <input id="noteSearch" type="search" placeholder="Search notes" autocomplete="off" aria-label="Note Search">
         </label>
 
         <div class="topbar-actions">
@@ -164,7 +166,7 @@ SVG;
                         <span 
                             class="{{ $user->avatar ? 'd-none' : '' }} profile-avatar profile-avatar-fallback
                                     rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                            style="background: #c8ff19; color: #080a0e;">
+                            >
                             
                             {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
                         </span>
@@ -190,7 +192,7 @@ SVG;
                     
                     {{-- Email --}}
                     <li>
-                        <span class="dropdown-item" style="color:#999999">
+                        <span class="dropdown-item" style="color: var(--n-muted)">
                             {{ auth()->user()->email }}
                         </span>
                     </li>
@@ -209,14 +211,14 @@ SVG;
 
                     {{-- Setting --}}
                     <li>
-                        <a class="dropdown-item" href="#">
+                        <a class="dropdown-item" href="{{ route('preferences.edit') }}">
                             
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z" />
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
                             </svg>
 
-                            Setting
+                            Preferences
                         </a>
                     </li>
 
@@ -242,7 +244,7 @@ SVG;
         </div>
     </nav>
 
-    {{-- Email Verify Notification --}}
+    @unless ($user->hasVerifiedEmail())
     <div class="verification-alert" role="status" id="verificationAlert">
         <span class="alert-icon">
             <i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i>
@@ -259,8 +261,8 @@ SVG;
         
         <form class="verification-form" action="{{ route('verification.send') }}" method="POST">
             @csrf
-            <button type="submit" class="alert-link">
-                Verify now
+            <button type="submit" class="alert-link submit" data-loading-text="Sending...">
+                {{ session('success') === 'Verification link sent!' ? 'Resend email' : 'Verify now' }}
                 
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" width="12" height="15" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 19.5 15-15m0 0H8.25m11.25 0v11.25" />
@@ -270,64 +272,45 @@ SVG;
         </form>
         
     </div>
+    @endunless
+
+    @if (($sidebar['unread_shares'] ?? 0) > 0)
+        <div class="verification-alert share-alert" role="status">
+            <span class="alert-icon"><i class="bi bi-people-fill" aria-hidden="true"></i></span>
+            <span><strong>{{ $sidebar['unread_shares'] }} new shared {{ \Illuminate\Support\Str::plural('note', $sidebar['unread_shares']) }}</strong></span>
+            <a class="alert-link" href="{{ route('shared.index') }}">View now</a>
+        </div>
+    @endif
+    @if ($errors->has('email'))
+        <div class="verification-alert flash-alert flash-alert-error" role="alert" data-auto-dismiss="5000">
+            <span class="alert-icon"><i class="bi bi-x-lg" aria-hidden="true"></i></span>
+            <span>{{ $errors->first('email') }}</span>
+        </div>
+    @endif
+    @if (session('success'))
+        <div class="verification-alert flash-alert" role="status" data-auto-dismiss="5000">
+            <span class="alert-icon"><i class="bi bi-check-lg" aria-hidden="true"></i></span>
+            <span>{{ session('success') }}</span>
+        </div>
+    @endif
+
+    <div id="offlineStatusBar" class="verification-alert offline-sync-bar" role="status" aria-live="polite" hidden>
+        <span class="alert-icon"><i id="offlineStatusIcon" class="bi bi-wifi-off" aria-hidden="true"></i></span>
+        <span id="offlineStatus" class="offline-status-message"></span>
+        <button id="syncOfflineNotes" class="button-quiet" type="button" hidden>Sync notes</button>
+    </div>
 
     <div class="workspace">
-        <aside class="sidebar sidebar-desktop" aria-label="Note categories">
-            <div class="sidebar-inner">
-                <p class="sidebar-caption">YOUR SPACE</p>
-                <button class="sidebar-link is-selected" type="button" data-filter="all">
-                    <i class="bi bi-journal-text"></i><span>All Notes</span><span class="sidebar-count">{{ count($notes) }}</span>
-                </button>
-                <button class="sidebar-link" type="button" data-filter="shared">
-                    <i class="bi bi-people"></i><span>Shared with Me</span>
-                </button>
-
-                <div class="sidebar-section-heading">
-                    <p class="sidebar-caption">YOUR LABELS</p>
-                    <button class="tiny-icon-button" type="button" aria-label="Add label"><i class="bi bi-plus"></i></button>
-                </div>
-                <div class="label-list">
-                    @foreach ($labelCounts as $label => $count)
-                        <button class="sidebar-link label-filter" type="button" data-filter-label="{{ $label }}">
-                            <span class="label-dot label-dot-{{ $loop->index % 5 }}"></span>
-                            <span>{{ $label }}</span><span class="sidebar-count">{{ $count }}</span>
-                        </button>
-                    @endforeach
-                </div>
-                <button class="sidebar-link manage-labels" type="button">
-                    <i class="bi bi-sliders2"></i><span>Manage Labels</span>
-                </button>
-            </div>
-        </aside>
-
-        <div class="offcanvas offcanvas-start mobile-sidebar" tabindex="-1" id="mobileSidebar" aria-labelledby="mobileSidebarTitle">
-            <div class="offcanvas-header">
-                <h2 class="offcanvas-title brand-mark" id="mobileSidebarTitle"><span class="brand-icon"><i class="bi bi-journal-bookmark-fill"></i></span> Note<span class="brand-accent">App</span></h2>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close categories"></button>
-            </div>
-            <div class="offcanvas-body">
-                <p class="sidebar-caption">YOUR SPACE</p>
-                <button class="sidebar-link is-selected mobile-filter" type="button" data-filter="all" data-bs-dismiss="offcanvas"><i class="bi bi-journal-text"></i><span>All Notes</span><span class="sidebar-count">{{ count($notes) }}</span></button>
-                <button class="sidebar-link mobile-filter" type="button" data-filter="shared" data-bs-dismiss="offcanvas"><i class="bi bi-people"></i><span>Shared with Me</span></button>
-                <div class="sidebar-section-heading"><p class="sidebar-caption">YOUR LABELS</p></div>
-                @foreach ($labelCounts as $label => $count)
-                    <button class="sidebar-link label-filter mobile-filter" type="button" data-filter-label="{{ $label }}" data-bs-dismiss="offcanvas">
-                        <span class="label-dot label-dot-{{ $loop->index % 5 }}"></span><span>{{ $label }}</span><span class="sidebar-count">{{ $count }}</span>
-                    </button>
-                @endforeach
-                <button class="sidebar-link manage-labels" type="button"><i class="bi bi-sliders2"></i><span>Manage Labels</span></button>
-            </div>
-        </div>
+        @include('partials.sidebar')
 
         <main class="main-content">
             <section class="notes-section" aria-labelledby="notesHeading">
                 <div class="section-toolbar">
                     <div>
-                        <p class="eyebrow section-eyebrow">YOUR IDEA MAP</p>
                         <h2 id="notesHeading">Notes <span id="activeFilterLabel">recent</span><span class="section-period">,</span></h2>
                     </div>
                     <button class="button-quiet sort-button" type="button" aria-label="Sort notes">
-                        <i class="bi bi-arrow-down-up"></i><span>Recently Updated</span>
+                        <i class="bi bi-arrow-down-up"></i><span>Newest</span>
                     </button>
                 </div>
 
@@ -338,12 +321,15 @@ SVG;
                             
                             <div class="note-grid">
                                 @foreach ($group['notes'] as $note)
-                                    <article class="note-card{{ $note['locked'] ? ' note-card-locked' : '' }}" data-note-id="{{ $note['id'] }}" data-search="{{ $note['title'] }} {{ $note['content'] }}" data-labels="{{ implode('|', $note['labels']) }}" data-shared="{{ $note['shared'] ? 'true' : 'false' }}" data-pinned="{{ $note['pinned'] ? 'true' : 'false' }}" data-locked="{{ $note['locked'] ? 'true' : 'false' }}" data-unlocked="{{ $note['unlocked'] ? 'true' : 'false' }}" data-has-password="{{ $note['hasPassword'] ? 'true' : 'false' }}" data-pin-url="{{ route('notes.pin', $note['id']) }}" data-update-url="{{ route('notes.update', $note['id']) }}" data-delete-url="{{ route('notes.destroy', $note['id']) }}" data-title="{{ $note['title'] }}" data-content="{{ $note['content'] }}">
+                                    @php
+                                        $isImageOnly = $note['image'] && trim((string) $note['title']) === '' && trim((string) $note['content']) === '';
+                                    @endphp
+                                    <article class="note-card{{ $note['locked'] ? ' note-card-locked' : '' }}{{ $isImageOnly ? ' note-card-image-only' : '' }}" data-note-id="{{ $note['id'] }}" data-offline-local-id="note-{{ $note['id'] }}" data-server-id="{{ $note['id'] }}" data-offline-note="false" data-pending-sync="false" data-updated-at="{{ $note['updatedAt'] }}" data-search="{{ $note['title'] }} {{ $note['content'] }}" data-labels="{{ collect($note['labels'])->pluck('name')->implode('|') }}" data-shared="{{ $note['shared'] ? 'true' : 'false' }}" data-pinned="{{ $note['pinned'] ? 'true' : 'false' }}" data-locked="{{ $note['locked'] ? 'true' : 'false' }}" data-unlocked="{{ $note['unlocked'] ? 'true' : 'false' }}" data-has-password="{{ $note['hasPassword'] ? 'true' : 'false' }}" data-pin-url="{{ route('notes.pin', $note['id']) }}" data-update-url="{{ route('notes.update', $note['id']) }}" data-delete-url="{{ route('notes.destroy', $note['id']) }}" data-title="{{ $note['title'] }}" data-content="{{ $note['content'] }}">
                                         
                                         {{-- Lock Overlay --}}
                                         @if ($note['locked'])
                                             <div class="locked-note-overlay" aria-hidden="true">
-                                                <span class="locked-note-symbol">{!! icon('lock', $w=18, $h=18) !!}</i></span>
+                                                <span class="locked-note-symbol">{!! $icon('lock', 18, 18) !!}</span>
                                                 <span>{{ $note['unlocked'] ? 'Password-protected note' : 'Enter your password to unlock' }}</span>
                                             </div>
                                         @endif
@@ -375,15 +361,19 @@ SVG;
                                             <div class="note-footer">
                                                 <div class="note-labels">
                                                     @foreach ($note['labels'] as $label)
-                                                        <span class="note-label">{{ $label }}</span>
+                                                        <span class="note-label" data-label-id="{{ $label['id'] }}">{{ $label['name'] }}</span>
                                                     @endforeach
                                                 </div>
                                                 <span class="note-updated">{{ $note['updated'] }}</span>
+                                                <span class="note-sync-status" hidden>Not synced</span>
                                             </div>
                                             <div class="note-hover-actions">
                                                 <button class="quick-action pin-note" type="button" aria-label="{{ $note['pinned'] ? 'Unpin note' : 'Pin note' }}" title="{{ $note['pinned'] ? 'Unpin' : 'Pin' }}"><i class="bi {{ $note['pinned'] ? 'bi-pin-angle-fill' : 'bi-pin-angle' }}"></i></button>
-                                                <button class="quick-action lock-note" type="button" aria-label="{{ $note['hasPassword'] ? 'Manage note password' : 'Lock note' }}" title="{{ $note['hasPassword'] ? 'Change or remove password' : 'Lock note' }}">{!! icon('lock', $w=15, $h=15) !!}</button>
+                                                <button class="quick-action lock-note" type="button" aria-label="{{ $note['hasPassword'] ? 'Manage note password' : 'Lock note' }}" title="{{ $note['hasPassword'] ? 'Change or remove password' : 'Lock note' }}">{!! $icon('lock', 15, 15) !!}</button>
                                                 <button class="quick-action edit-note" type="button" aria-label="Edit note" title="Edit"><i class="bi bi-pencil"></i></button>
+                                                @if (! $note['locked'] || $note['unlocked'])
+                                                    <a class="quick-action" href="{{ route('notes.show', $note['id']) }}" aria-label="Open note workspace" title="Labels and sharing"><i class="bi bi-box-arrow-up-right"></i></a>
+                                                @endif
                                                 <button class="quick-action delete-note" type="button" aria-label="Delete note" title="Delete"><i class="bi bi-trash3"></i></button>
                                             </div>
                                         </div>
@@ -405,7 +395,7 @@ SVG;
                     <p id="emptyDescription"></p>
                     <button id="emptyAdd" class="button-primary create-note-trigger" type="button">
                         <i class="bi bi-plus-lg"></i> 
-                        ADD A NOTE
+                        Add note
                     </button>
                 </div>
             </section>
@@ -443,9 +433,22 @@ SVG;
                             <li>
                                 <button class="dropdown-item" type="button" id="editorLockAction">
                                     <i class="bi bi-lock" id="editorLockActionIcon"></i>
-                                    <span id="editorLockActionText">Unlock note</span>
+                                    <span id="editorLockActionText">Protect note</span>
                                 </button>
                             </li>
+                            <li>
+                                <button class="dropdown-item d-none" type="button" id="editorChangePasswordAction">
+                                    <i class="bi bi-key"></i>
+                                    <span>Change password</span>
+                                </button>
+                            </li>
+                            <li>
+                                <a class="dropdown-item" href="#" id="editorWorkspaceAction">
+                                    <i class="bi bi-box-arrow-up-right"></i>
+                                    <span>Labels and sharing</span>
+                                </a>
+                            </li>
+                            <li><hr class="dropdown-divider"></li>
                             <li>
                                 <button class="dropdown-item editor-delete-action" type="button" id="editorDeleteAction">
                                     <i class="bi bi-trash3"></i>
@@ -490,9 +493,9 @@ SVG;
 
                 {{-- Footer --}}
                 <div class="modal-footer editor-footer">
-                    <span class="autosave-status"><i class="bi bi-cloud-check"></i> Autosave</span>
-                    
-                    <button class="button-primary ms-auto" type="button" id="saveNote">Add</button>
+                    <span class="autosave-status" id="autosaveStatus" role="status" aria-live="polite">
+                        <i class="bi bi-cloud-check" aria-hidden="true"></i> Saved automatically
+                    </span>
                 </div>
             </div>
 
@@ -573,6 +576,7 @@ SVG;
         </div>
     </div>
 
-    
+    @include('labels.modal')
+
 </body>
 </html>

@@ -1,60 +1,101 @@
-# NoteApp
+# Hướng dẫn chạy NoteApp bằng Docker
 
-## Công nghệ
+## Yêu cầu
 
-- **Backend:** PHP 8.2+, Laravel 12, Blade
-- **Cơ sở dữ liệu:** SQLite mặc định; migration bảng ghi chú tương thích MySQL
-- **Frontend:** JavaScript, Sass, Bootstrap 5, Bootstrap Icons, jQuery
-- **Build frontend:** Vite 7
+- [Docker](https://docs.docker.com/get-docker/) và Docker Compose (Docker Desktop trên Windows/macOS hoặc Docker Engine kèm plugin `docker compose` trên Linux).
 
-## Tính năng hiện tại
+## Chạy nhanh
 
-- Đăng ký, đăng nhập và đăng xuất.
-- Xác minh email; gửi lại email xác minh và yêu cầu đặt lại mật khẩu qua email.
-- Chỉnh sửa tên, email và ảnh đại diện; xóa ảnh đại diện.
-- Giao diện ghi chú hỗ trợ tìm kiếm, lọc theo nhãn/trạng thái chia sẻ, ghim/bỏ ghim, xóa ghi chú và chuyển chế độ lưới/danh sách.
-- Chuyển giao diện sáng/tối; bản nháp trong cửa sổ tạo ghi chú được lưu trên trình duyệt.
+Tại thư mục gốc của dự án (nơi chứa `docker-compose.yml`), chạy:
 
-> **Phạm vi hiện tại:** Bảng `notes` đã có schema và quan hệ với người dùng, nhưng giao diện trang chính vẫn dùng dữ liệu mẫu, chưa đọc/ghi vào bảng này. Các thao tác ghim, xóa và lọc chỉ thay đổi giao diện; bản nháp được lưu trong `localStorage` của trình duyệt.
-
-## Các tệp chính
-
-| Tệp | Vai trò |
-|---|---|
-| `routes/web.php` | Khai báo các route xác thực, xác minh email, đặt lại mật khẩu, hồ sơ và ảnh đại diện. |
-| `app/Http/Controllers/AuthController.php` | Xử lý đăng ký, đăng nhập và đăng xuất. |
-| `app/Http/Controllers/ProfileController.php` | Cập nhật thông tin tài khoản, mật khẩu và ảnh đại diện. |
-| `app/Http/Controllers/PasswordController.php` | Gửi liên kết và xử lý đặt lại mật khẩu. |
-| `app/Models/User.php` | Mô hình người dùng, xác minh email và thuộc tính ảnh đại diện. |
-| `app/Models/Note.php` | Mô hình ghi chú, ép kiểu nhãn/trạng thái và quan hệ với người dùng. |
-| `database/migrations/2026_11_18_054936_add_avatar_to_users_table.php` | Bổ sung cột lưu đường dẫn ảnh đại diện cho người dùng. |
-| `database/migrations/2026_11_18_142708_create_notes_table.php` | Tạo bảng `notes` gồm nội dung, nhãn, trạng thái và khóa ngoại tới người dùng. |
-| `resources/views/home.blade.php` | Giao diện chính và dữ liệu ghi chú mẫu. |
-| `resources/js/home.js` | Xử lý tìm kiếm, lọc, ghim, xóa, đổi giao diện và lưu bản nháp trên trình duyệt. |
-| `resources/sass/home.scss` | Định dạng giao diện trang ghi chú và thông báo xác minh email. |
-| `resources/views/profile/edit.blade.php` | Giao diện chỉnh sửa hồ sơ và xem trước ảnh đại diện. |
-| `resources/views/authentication/` | Các trang đăng nhập và đăng ký. |
-| `resources/views/reset-password/` | Các trang yêu cầu liên kết và nhập mật khẩu mới. |
-| `resources/views/emails/verify.blade.php` | Nội dung email xác minh tài khoản. |
-| `vite.config.js`, `package.json`, `composer.json` | Cấu hình build frontend và khai báo các gói phụ thuộc. |
-
-Các cập nhật giao diện gần đây tập trung ở `resources/views/home.blade.php` và `resources/sass/home.scss` (nút gửi lại email xác minh), `resources/views/profile/edit.blade.php` (xem trước ảnh đại diện), cùng `routes/web.php` (khai báo route).
-
-## Cài đặt và chạy
-
-Yêu cầu PHP 8.2+, Composer, Node.js và npm.
-
-Ứng dụng mặc định dùng SQLite. Nếu dùng MySQL, hãy tạo database trước và cấu hình `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` cùng `DB_PASSWORD` trong `.env` trước khi chạy migration.
-
-```powershell
-composer install
-Copy-Item .env.example .env
-php artisan key:generate
-php artisan migrate
-php artisan storage:link
-npm install
-npm run build
-php artisan serve
+```bash
+docker compose up --build
 ```
 
-Để gửi email xác minh và đặt lại mật khẩu, cấu hình thông tin mail trong tệp `.env` trước khi sử dụng các chức năng này.
+Hoặc chạy ở chế độ nền:
+
+```bash
+docker compose up -d --build
+```
+
+Sau khi các container khởi động xong:
+
+- Truy cập ứng dụng tại: `http://localhost:8000`
+- WebSocket (Laravel Reverb) được Apache proxy sẵn qua đường dẫn `/app` trên cùng cổng web.
+- Ở lần chạy đầu tiên, hệ thống tự động tạo `APP_KEY`, chạy database migration, tạo `storage:link` và nạp sẵn tài khoản demo:
+  - Email: `alice@example.com`, `bob@example.com`, `carol@example.com`
+  - Mật khẩu: `Demo@1234`
+
+## Dùng ứng dụng khi server tạm dừng (offline)
+
+Tính năng offline hoạt động trên cùng trình duyệt, thiết bị và địa chỉ ứng dụng đã dùng khi online. Hãy đăng nhập, mở trang NoteApp khi server còn chạy và chờ service worker đăng ký/cache ứng dụng. Service worker chỉ hoạt động trên `localhost` hoặc HTTPS. Ghi chú không đặt mật khẩu và ảnh đính kèm được lưu trong IndexedDB của trình duyệt; ghi chú có mật khẩu không được lưu offline.
+
+Để thử khi dừng server:
+
+- **Local:** để trang NoteApp đang mở, dừng `php artisan serve` bằng `Ctrl+C`.
+- **Docker:** từ thư mục dự án, chạy `docker compose stop`; chạy `docker compose start` để bật lại.
+
+Ứng dụng kiểm tra kết nối tới server định kỳ. Khi mất kết nối, thanh thông báo sẽ chuyển sang offline và các ghi chú đã cache vẫn dùng được. Có thể tạo, sửa, ghim hoặc xóa ghi chú; thay đổi và ảnh mới được giữ trên thiết bị để tránh mất dữ liệu. Một số thao tác cần server, như chia sẻ hoặc quản lý tài khoản, không dùng được khi offline.
+
+Khi server hoạt động lại, ứng dụng tự đồng bộ các thay đổi đang chờ; cũng có thể bấm **Sync notes**. Hãy dùng đúng trình duyệt và địa chỉ (bao gồm port) cũ để truy cập dữ liệu đã cache. Nếu cần tải lại trang khi server đang tắt, service worker có thể mở bản NoteApp đã cache; lần truy cập đầu tiên phải thực hiện khi online.
+
+`docker compose stop`, `docker compose start` và `docker compose down` không xóa dữ liệu trong volume. Tránh `docker compose down -v` khi chỉ muốn thử offline: lệnh đó xóa database và ảnh trên server.
+
+## Tùy chỉnh cấu hình
+
+Bạn có thể truyền trực tiếp biến môi trường hoặc khai báo trong file `.env` đặt cạnh `docker-compose.yml`:
+
+| Biến | Mặc định | Mô tả |
+|---|---|---|
+| `NOTEAPP_PORT` | `8000` | Cổng HTTP trên máy host |
+| `NOTEAPP_URL` | `http://localhost:8000` | URL công khai của ứng dụng |
+| `SEED_DEMO` | `true` | Nạp dữ liệu demo ở lần chạy đầu (`false` để tắt) |
+
+Ví dụ đổi sang cổng `9000`:
+
+- **PowerShell:**
+  ```powershell
+  $env:NOTEAPP_PORT=9000; $env:NOTEAPP_URL="http://localhost:9000"; docker compose up --build
+  ```
+- **Bash:**
+  ```bash
+  NOTEAPP_PORT=9000 NOTEAPP_URL=http://localhost:9000 docker compose up --build
+  ```
+
+## Cấu hình gửi email (SMTP)
+
+Docker cấu hình gửi mail trực tiếp qua SMTP (không fallback sang log). Để sử dụng tính năng xác minh email và đặt lại mật khẩu, hãy khai báo các biến sau trong file `.env` cạnh `docker-compose.yml`:
+
+```env
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=your-email@gmail.com
+MAIL_PASSWORD=your-app-password
+```
+
+- Với Gmail, hãy sử dụng **App Password**.
+- Mặc định `MAIL_FROM_ADDRESS` sẽ lấy theo `MAIL_USERNAME`. Nếu nhà cung cấp SMTP yêu cầu một địa chỉ alias khác đã xác minh, hãy cập nhật `MAIL_FROM_ADDRESS` trong phần `environment` của service `app` ở [docker-compose.yml](docker-compose.yml).
+
+## Chạy với HTTPS (Caddy + Let's Encrypt)
+
+Khi triển khai lên máy chủ có tên miền đã trỏ về IP và mở cổng `80`, `443`, dùng profile `https`:
+
+```bash
+DOMAIN=notes.example.com NOTEAPP_URL=https://notes.example.com docker compose --profile https up -d --build
+```
+
+## Các lệnh quản lý
+
+- Xem log các service:
+  ```bash
+  docker compose logs -f
+  ```
+- Dừng ứng dụng (giữ nguyên dữ liệu SQLite và file tải lên trong volume):
+  ```bash
+  docker compose down
+  ```
+- Dừng ứng dụng và xóa toàn bộ dữ liệu trong volume (`app-data`, `app-storage`):
+  ```bash
+  docker compose down -v
+  ```

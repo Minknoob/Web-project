@@ -1,29 +1,54 @@
-import './bootstrap';
+import './core/bootstrap';
+import { isServerConnected, monitorServerConnection } from './core/server-health';
+import {
+    cacheServerNotes,
+    cacheSyncedNote,
+    listOfflineImages,
+    listOfflineNotes,
+    listPendingOfflineNotes,
+    localNoteId,
+    newLocalNoteId,
+    queueOfflineNoteDelete,
+    queueOfflineImages,
+    registerOfflineWorker,
+    removeOfflineNote,
+    saveOfflineNote,
+    setOfflineNotePinned,
+    syncOfflineNotes
+} from './offline-notes';
 
 $(function () {
-    const $root = $('html');
     const $results = $('#notesResults');
     const $search = $('#noteSearch');
     const $empty = $('#emptyState');
     const viewKey = 'noteapp-homecopy-view';
-    const themeKey = 'noteapp-homecopy-theme';
     const draftKey = 'noteapp-homecopy-draft';
     let activeFilter = 'all';
     let activeLabel = '';
+    let newestFirst = true;
     let searchResultIds = null;
     let searchRequestId = 0;
     let cardToDelete = null;
     let searchTimer;
     let saveTimer;
-    let justSavedNote = false;
     let editingNote = null;
     let autosaveTimer;
+    let autosaveInProgress = false;
+    let autosaveQueued = false;
+    let autosavePromise = Promise.resolve();
+    let createdNoteNeedsRefresh = false;
     let pendingImageFiles = [];
     let pendingImageUrls = [];
+    const offlineImageUrls = new Map();
     let imageViewerTrigger = null;
     let lockCard = null;
     let lockMode = '';
     let pendingLockedAction = null;
+    const offlineUserId = $('meta[name="offline-user-id"]').attr('content');
+    let offlineSyncInProgress = false;
+    let pendingOfflineCount = 0;
+    let offlineStatusDetail = '';
+    let offlineStatusTimer;
 
     function noteUrl(templateName, noteId, imageId) {
         let url = $('meta[name="' + templateName + '"]').attr('content')
@@ -33,6 +58,405 @@ $(function () {
         }
         return url;
     }
+
+    function showOfflineStatus(message) {
+        offlineStatusDetail = message || '';
+        window.clearTimeout(offlineStatusTimer);
+        renderOfflineStatus();
+        if (offlineStatusDetail) {
+            offlineStatusTimer = window.setTimeout(function () {
+                offlineStatusDetail = '';
+                renderOfflineStatus();
+            }, 5000);
+        }
+    }
+
+    function renderOfflineStatus() {
+        const connected = isServerConnected();
+        const status = connected
+            ? (pendingOfflineCount
+                ? `You are online · ${pendingOfflineCount} notes need syncing.`
+                : 'You are online · All notes are synced.')
+            : `You are offline · ${pendingOfflineCount} notes are waiting to sync.`;
+        $('#offlineStatus').text(offlineStatusDetail ? status + ' ' + offlineStatusDetail : status);
+        $('#offlineStatusBar').prop('hidden', connected && pendingOfflineCount === 0 && !offlineStatusDetail);
+        $('#offlineStatusIcon')
+            .toggleClass('bi-wifi', connected)
+            .toggleClass('bi-wifi-off', !connected);
+        $('body').toggleClass('is-offline', !connected);
+        $('#syncOfflineNotes')
+            .prop('hidden', !connected || pendingOfflineCount === 0)
+            .prop('disabled', offlineSyncInProgress)
+            .text(offlineSyncInProgress ? 'Syncing…' : `Sync ${pendingOfflineCount} notes`);
+    }
+
+    function findOfflineCard(note) {
+        return $results.find('.note-card').filter(function () {
+            const $card = $(this);
+            return $card.attr('data-offline-local-id') === note.localId
+                || (note.serverId && $card.attr('data-server-id') === String(note.serverId));
+        }).first();
+    }
+
+    function createOfflineCard(note) {
+        const $card = $('<article>', { class: 'note-card' });
+        const $body = $('<div>', { class: 'note-card-content' });
+        const $icons = $('<div>', { class: 'note-meta-icons note-badges', 'aria-label': 'Note status' });
+        const $copy = $('<div>', { class: 'note-copy' });
+        const $title = $('<h3>', { class: 'note-title' });
+        const $excerpt = $('<p>', { class: 'note-excerpt' });
+        const $footer = $('<div>', { class: 'note-footer' });
+        const $labels = $('<div>', { class: 'note-labels' });
+        const $updated = $('<span>', { class: 'note-updated' });
+        const $sync = $('<span>', { class: 'note-sync-status', text: 'Not synced' });
+        const $actions = $('<div>', { class: 'note-hover-actions' });
+
+        $('<button>', {
+            type: 'button',
+            class: 'quick-action pin-note',
+            'aria-label': 'Pin note',
+            title: 'Pin'
+        }).append($('<i>', { class: 'bi bi-pin-angle' })).appendTo($actions);
+        $('<button>', {
+            type: 'button',
+            class: 'quick-action lock-note',
+            'aria-label': 'Lock note',
+            title: 'Lock note'
+        }).append($('<i>', { class: 'bi bi-lock' })).appendTo($actions);
+        $('<button>', {
+            type: 'button',
+            class: 'quick-action edit-note',
+            'aria-label': 'Edit note',
+            title: 'Edit'
+        }).append($('<i>', { class: 'bi bi-pencil' })).appendTo($actions);
+        $('<button>', {
+            type: 'button',
+            class: 'quick-action delete-note',
+            'aria-label': 'Delete note',
+            title: 'Delete'
+        }).append($('<i>', { class: 'bi bi-trash3' })).appendTo($actions);
+
+        $copy.append($title, $excerpt);
+        $footer.append($labels, $updated, $sync);
+        $body.append($icons, $copy, $footer, $actions);
+        $card.append($body);
+        $results.find('.note-group[data-group="other"] .note-grid').append($card);
+        return $card;
+    }
+
+    async function applyOfflineImages($card, localId) {
+        const images = await listOfflineImages(localId);
+        const image = images.find(function (item) { return item.blob; });
+        if (!image) {
+            $card.children('.note-thumbnail').remove();
+            $card.removeClass('note-card-image-only');
+            return;
+        }
+
+        const previousUrl = offlineImageUrls.get(localId);
+        if (previousUrl) {
+            URL.revokeObjectURL(previousUrl);
+        }
+        const imageUrl = URL.createObjectURL(image.blob);
+        offlineImageUrls.set(localId, imageUrl);
+        let $thumbnail = $card.children('.note-thumbnail');
+        if (!$thumbnail.length) {
+            $thumbnail = $('<div>', { class: 'note-thumbnail' }).prependTo($card);
+            $('<img>', { class: 'note-thumbnail-image', alt: 'Attached image' }).appendTo($thumbnail);
+        }
+        $thumbnail.find('.note-thumbnail-image').attr('src', imageUrl);
+        $thumbnail.find('.note-image-count').remove();
+        if (images.length > 1) {
+            $('<span>', { class: 'note-image-count', text: '+' + (images.length - 1) }).appendTo($thumbnail);
+        }
+        const hasText = Boolean(
+            String($card.attr('data-title') || '').trim()
+            || String($card.attr('data-content') || '').trim()
+        );
+        $card.toggleClass('note-card-image-only', !hasText);
+    }
+
+    function applyOfflineNoteToCard($card, note) {
+        const noteId = note.serverId || note.localId;
+        const needsSync = Boolean(note.needsSync);
+        $card.attr({
+            'data-note-id': noteId,
+            'data-offline-local-id': note.localId,
+            'data-server-id': note.serverId || '',
+            'data-offline-note': 'true',
+            'data-pending-sync': needsSync ? 'true' : 'false',
+            'data-title': note.title || '',
+            'data-content': note.content || '',
+            'data-search': (note.title || '') + ' ' + (note.content || ''),
+            'data-pinned': note.isPinned ? 'true' : 'false',
+            'data-updated-at': note.updatedAt || '',
+            'data-shared': 'false',
+            'data-locked': 'false',
+            'data-unlocked': 'true',
+            'data-has-password': 'false',
+            'data-update-url': note.serverId ? noteUrl('note-update-url-template', note.serverId) : '',
+            'data-delete-url': note.serverId ? noteUrl('note-delete-url-template', note.serverId) : '',
+            'data-pin-url': note.serverId ? noteUrl('note-pin-url-template', note.serverId) : ''
+        }).data({
+            'note-id': noteId,
+            'offline-local-id': note.localId,
+            'server-id': note.serverId || '',
+            title: note.title || '',
+            content: note.content || '',
+            'update-url': note.serverId ? noteUrl('note-update-url-template', note.serverId) : '',
+            'delete-url': note.serverId ? noteUrl('note-delete-url-template', note.serverId) : '',
+            'pin-url': note.serverId ? noteUrl('note-pin-url-template', note.serverId) : ''
+        });
+        $card.find('.note-title').text(note.title || '');
+        $card.find('.note-excerpt').text(note.content || '');
+        if (note.updatedAt) {
+            $card.find('.note-updated').text(new Date(note.updatedAt).toLocaleString());
+        }
+        $card.find('.note-updated').toggle(!needsSync);
+        $card.find('.note-sync-status').prop('hidden', !needsSync);
+        $card.find('.note-meta-icons .status-pinned').remove();
+        if (note.isPinned) {
+            $card.find('.note-meta-icons').prepend(
+                '<span class="status-icon status-pinned" title="Pinned" aria-label="Pinned"><i class="bi bi-pin-angle-fill"></i></span>'
+            );
+        }
+        $card.find('.pin-note')
+            .attr('aria-label', note.isPinned ? 'Unpin note' : 'Pin note')
+            .find('.bi').toggleClass('bi-pin-angle', !note.isPinned).toggleClass('bi-pin-angle-fill', Boolean(note.isPinned));
+        moveCardToGroup($card);
+    }
+
+    function hasServerLabelFilter() {
+        return Array.from(new URLSearchParams(window.location.search).keys()).some(function (key) {
+            return key === 'labels' || key.startsWith('labels[');
+        });
+    }
+
+    async function refreshOfflineInterface(hydrateNotes) {
+        const notes = await listOfflineNotes(offlineUserId);
+        const pending = await listPendingOfflineNotes(offlineUserId);
+        const pendingIds = new Set(pending.map(function (note) { return note.localId; }));
+        pendingOfflineCount = pending.length;
+
+        if (hydrateNotes) {
+            for (const note of notes) {
+                const $card = findOfflineCard(note);
+                if (note.pendingDelete) {
+                    $card.remove();
+                    continue;
+                }
+                const shouldHydrate = !isServerConnected() || note.pendingSync || note.pendingPinSync
+                    || pendingIds.has(note.localId) || ($card.length && $card.attr('data-offline-note') === 'true');
+                if (!shouldHydrate) {
+                    continue;
+                }
+                if (hasServerLabelFilter() && isServerConnected() && !$card.length) {
+                    continue;
+                }
+                const targetCard = $card.length ? $card : createOfflineCard(note);
+                applyOfflineNoteToCard(targetCard, {
+                    ...note,
+                    needsSync: pendingIds.has(note.localId)
+                });
+                await applyOfflineImages(targetCard, note.localId);
+            }
+            $results.find('.note-group').each(function () {
+                $(this).toggle($(this).find('.note-card').length > 0);
+            });
+            filterNotes();
+        }
+
+        renderOfflineStatus();
+    }
+
+    async function togglePinOffline($card) {
+        if ($card.attr('data-has-password') === 'true') {
+            showOfflineStatus('Password-protected notes cannot be changed while offline.');
+            return;
+        }
+        const localId = $card.attr('data-offline-local-id')
+            || localNoteId($card.attr('data-server-id') || $card.attr('data-note-id'));
+        const serverId = $card.attr('data-server-id') || null;
+        const notes = await listOfflineNotes(offlineUserId);
+        if (!notes.some(function (note) { return note.localId === localId; })) {
+            const wasPinned = $card.attr('data-pinned') === 'true';
+            await saveOfflineNote(offlineUserId, localId, {
+                serverId,
+                title: $card.attr('data-title') || '',
+                content: $card.attr('data-content') || '',
+                isPinned: wasPinned,
+                serverPinned: wasPinned
+            });
+        }
+        await setOfflineNotePinned(
+            offlineUserId,
+            localId,
+            $card.attr('data-pinned') !== 'true'
+        );
+        const note = (await listOfflineNotes(offlineUserId)).find(function (item) {
+            return item.localId === localId;
+        });
+        applyOfflineNoteToCard($card, { ...note, needsSync: true });
+        $('#editorPinActionText').text(note.isPinned ? 'Unpin note' : 'Pin note');
+        await refreshOfflineInterface(false);
+    }
+
+    async function cacheRemoteNotes() {
+        const response = await axios.get($('meta[name="note-offline-url"]').attr('content'));
+        await cacheServerNotes(offlineUserId, response.data.notes || []);
+    }
+
+    async function syncOfflineQueue() {
+        if (!isServerConnected() || offlineSyncInProgress || !offlineUserId) {
+            return;
+        }
+        offlineSyncInProgress = true;
+        renderOfflineStatus();
+        try {
+            if (document.getElementById('editorModal').classList.contains('show')) {
+                window.clearTimeout(autosaveTimer);
+                await autosaveNote();
+            }
+            const result = await syncOfflineNotes(offlineUserId);
+            if (editingNote?.localId) {
+                const syncedNote = (await listOfflineNotes(offlineUserId)).find(function (note) {
+                    return note.localId === editingNote.localId;
+                });
+                if (syncedNote?.serverId) {
+                    editingNote.serverId = syncedNote.serverId;
+                    editingNote.id = syncedNote.serverId;
+                    editingNote.updateUrl = noteUrl('note-update-url-template', syncedNote.serverId);
+                }
+            }
+            if (result.errors.length > 0) {
+                showOfflineStatus(`Unable to sync ${result.errors.length} notes. Your data is still saved on this device.`);
+            } else if (result.syncedNotes > 0) {
+                showOfflineStatus(`Synced ${result.syncedNotes} notes.`);
+            } else if (result.syncedImages > 0) {
+                showOfflineStatus(`Synced ${result.syncedImages} images.`);
+            }
+            try {
+                await cacheRemoteNotes();
+            } catch (error) {
+                console.error('Unable to refresh the offline note cache after syncing.', error);
+            }
+            await refreshOfflineInterface(!hasServerLabelFilter());
+        } catch (error) {
+            if (!isServerConnected() || error instanceof TypeError || !error.response) {
+                showOfflineStatus('Connection lost during sync. Your changes are still saved on this device.');
+            } else {
+                console.error('Unable to prepare offline notes.', error);
+                showOfflineStatus('Unable to sync notes. Please try again.');
+            }
+        } finally {
+            offlineSyncInProgress = false;
+            renderOfflineStatus();
+        }
+    }
+
+    async function initializeOfflineSupport() {
+        try {
+            window.localStorage.setItem('noteapp-offline-user-id', String(offlineUserId));
+        } catch (error) {
+            console.warn('Unable to remember the offline account on this device.', error);
+        }
+        registerOfflineWorker().catch(function (error) {
+            console.error('Unable to register the offline service worker.', error);
+            showOfflineStatus('Unable to enable offline mode in this browser.');
+        });
+        try {
+            await refreshOfflineInterface(false);
+        } catch (error) {
+            console.error('Unable to load offline notes.', error);
+            showOfflineStatus('Unable to read notes saved on this device.');
+        }
+    }
+
+    function queueEditorChangesOffline(payload) {
+        if (editingNote?.isProtected) {
+            return Promise.reject(new Error('Password-protected notes cannot be saved offline.'));
+        }
+        const serverId = editingNote?.serverId || null;
+        const localId = editingNote?.localId || (serverId ? localNoteId(serverId) : newLocalNoteId());
+        return saveOfflineNote(offlineUserId, localId, {
+            serverId: serverId ? String(serverId) : null,
+            title: payload.title,
+            content: payload.content
+        }).then(function (savedNote) {
+            return queueOfflineImages(offlineUserId, localId, pendingImageFiles).then(function () {
+                return savedNote;
+            });
+        }).then(async function (savedNote) {
+            const current = editingNote;
+            const noteId = serverId || localId;
+            const note = {
+                localId,
+                serverId,
+                title: payload.title,
+                content: payload.content,
+                isPinned: current?.card?.attr('data-pinned') === 'true',
+                updatedAt: savedNote.updatedAt,
+                pendingSync: true,
+                needsSync: true
+            };
+            const $card = current?.card || findOfflineCard(note);
+            const card = $card.length ? $card : createOfflineCard(note);
+            editingNote = {
+                id: noteId,
+                localId,
+                serverId,
+                card,
+                updateUrl: serverId ? noteUrl('note-update-url-template', serverId) : null,
+                isProtected: false
+            };
+            applyOfflineNoteToCard(card, note);
+            await applyOfflineImages(card, localId);
+            clearPendingImages();
+            window.localStorage.removeItem(draftKey);
+            $('#autosaveStatus').text('Saved on this device · waiting to sync.');
+            showOfflineStatus('Note saved on this device.');
+            return refreshOfflineInterface(false);
+        });
+    }
+
+    $('#syncOfflineNotes').on('click', syncOfflineQueue);
+
+    document.addEventListener('click', function (event) {
+        if (isServerConnected() || !(event.target instanceof Element)) {
+            return;
+        }
+        const target = event.target.closest('a, button');
+        if (!target) {
+            return;
+        }
+
+        const noteCard = target.closest('.note-card');
+        const editorMenuAction = target.closest('#editorActionsMenu')
+            && target.matches('#editorPinAction, #editorDeleteAction');
+        const allowed = target.matches('.create-note-trigger, #emptyAdd, .view-option, .sort-button, #syncOfflineNotes')
+            || target.closest('.sidebar-link[data-filter], .label-filter')
+            || (noteCard && !target.matches('a, .lock-note'))
+            || (target.closest('#editorModal') && !target.closest('#editorActionsMenu'))
+            || editorMenuAction
+            || (target.closest('#deleteModal') && (target.id === 'confirmDelete' || target.hasAttribute('data-bs-dismiss')))
+            || (target.hasAttribute('data-bs-dismiss') && target.closest('.modal'))
+            || target.closest('#imageViewer');
+        if (allowed) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        showOfflineStatus('This action requires an internet connection.');
+    }, true);
+
+    document.addEventListener('submit', function (event) {
+        if (!isServerConnected() && !event.target.matches('#editorForm')) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            showOfflineStatus('This action requires an internet connection.');
+        }
+    }, true);
 
     function clearPendingImages() {
         pendingImageUrls.forEach(function (url) {
@@ -48,24 +472,6 @@ $(function () {
     function updateImagesFrameVisibility() {
         const hasImages = $('#existingNoteImages .note-image-item, #noteImagePreview .note-image-item').length > 0;
         $('#noteImagesFrame').toggleClass('d-none', !hasImages);
-    }
-
-    function setTheme(theme) {
-        $root.attr('data-bs-theme', theme);
-        const isLight = theme === 'light';
-        $('#themeToggle')
-            .attr('aria-label', isLight ? 'Change to dark theme' : 'Change to light theme')
-            .find('.moon-icon').toggleClass('d-none', !isLight);
-        
-        $('#themeToggle')
-            .find('.sun-icon').toggleClass('d-none', isLight);
-        
-        $('meta[name="theme-color"]').attr('content', isLight ? '#f5f6f2' : '#080a0e');
-        try {
-            localStorage.setItem(themeKey, theme);
-        } catch (error) {
-            console.warn('Unable to save the selected theme.', error);
-        }
     }
 
     function setView(view) {
@@ -102,7 +508,9 @@ $(function () {
         $results.find('.note-card').each(function () {
             const $card = $(this);
             const labels = String($card.data('labels') || '').split('|');
-            const matchesSearch = searchResultIds === null || searchResultIds.has(String($card.data('note-id')));
+            const matchesSearch = searchResultIds === null
+                ? (!query || String($card.attr('data-search') || '').toLocaleLowerCase('en').includes(query.toLocaleLowerCase('en')))
+                : searchResultIds.has(String($card.data('note-id')));
             const matchesFilter = activeFilter !== 'shared' || $card.data('shared') === true || $card.attr('data-shared') === 'true';
             const matchesLabel = !activeLabel || labels.includes(activeLabel);
             const matches = matchesSearch && matchesFilter && matchesLabel;
@@ -114,13 +522,17 @@ $(function () {
         updateEmptyState();
     }
 
+    function labelFilterName($link) {
+        return $link.find('span').not('.label-dot, .sidebar-count').first().text().trim();
+    }
+
     function setFilter(filter, label) {
         activeFilter = filter || 'all';
         activeLabel = label || '';
-        $('.sidebar-link[data-filter], .sidebar-link[data-filter-label]').removeClass('is-selected');
+        $('.sidebar-link[data-filter], .label-filter').removeClass('is-selected');
         if (activeLabel) {
-            $('.sidebar-link[data-filter-label]').filter(function () {
-                return $(this).attr('data-filter-label') === activeLabel;
+            $('.label-filter').filter(function () {
+                return labelFilterName($(this)) === activeLabel;
             }).addClass('is-selected');
             $('#activeFilterLabel').text(activeLabel);
         } else {
@@ -134,31 +546,59 @@ $(function () {
         const isPinned = $card.attr('data-pinned') === 'true';
         const target = isPinned ? 'pinned' : 'other';
         $card.appendTo($results.find('.note-group[data-group="' + target + '"] .note-grid'));
+        sortNotes();
         $results.find('.note-group').each(function () {
             $(this).toggle($(this).find('.note-card').length > 0);
         });
         filterNotes();
     }
 
+    function sortNotes() {
+        $results.find('.note-grid').each(function () {
+            const cards = $(this).children('.note-card').get();
+            cards.sort(function (left, right) {
+                const leftDate = Date.parse($(left).attr('data-updated-at') || '') || 0;
+                const rightDate = Date.parse($(right).attr('data-updated-at') || '') || 0;
+                return newestFirst ? rightDate - leftDate : leftDate - rightDate;
+            });
+            $(this).append(cards);
+        });
+    }
+
     $('.view-option').on('click', function () {
         setView($(this).data('view'));
     });
 
-    $('#themeToggle').on('click', function () {
-        setTheme($root.attr('data-bs-theme') === 'light' ? 'dark' : 'light');
+    $('.sort-button').on('click', function () {
+        newestFirst = !newestFirst;
+        const label = newestFirst ? 'Newest' : 'Oldest';
+        $(this).find('span').text(label);
+        $(this).attr('aria-label', 'Sort notes by ' + label.toLocaleLowerCase() + ' first');
+        sortNotes();
     });
 
-    $('.sidebar-link[data-filter]').on('click', function () {
+    $('.sidebar-link[data-filter]').on('click', function (event) {
+        event.preventDefault();
         setFilter($(this).attr('data-filter'), '');
     });
 
-    $('.label-filter').on('click', function () {
-        setFilter('all', $(this).attr('data-filter-label'));
+    $(document).on('click', '.label-filter', function (event) {
+        if (isServerConnected()) {
+            return;
+        }
+        event.preventDefault();
+        const clickedLabel = labelFilterName($(this));
+        setFilter('all', activeLabel === clickedLabel ? '' : clickedLabel);
     });
 
     $search.on('input', function () {
         window.clearTimeout(searchTimer);
         const query = String($search.val() || '').trim();
+        if (!isServerConnected()) {
+            searchResultIds = null;
+            filterNotes();
+            return;
+        }
         const requestId = ++searchRequestId;
         searchTimer = window.setTimeout(function () {
             axios.get($('meta[name="notes-index-url"]').attr('content'), {
@@ -181,6 +621,11 @@ $(function () {
                         return;
                     }
 
+                    if (!isServerConnected()) {
+                        searchResultIds = null;
+                        filterNotes();
+                        return;
+                    }
                     console.error('Unable to search notes.', error);
                     window.alert(error.response?.data?.message || 'Unable to search notes. Please try again.');
                 });
@@ -198,9 +643,19 @@ $(function () {
         $('#verificationAlert').addClass('d-none');
     });
 
-    $('.pin-note').on('click', function () {
+    $results.on('click', '.pin-note', function () {
         const $card = $(this).closest('.note-card');
-        const isPinned = $card.attr('data-pinned') === 'true';
+        if (!isServerConnected() || !$card.attr('data-server-id')) {
+            if ($card.attr('data-has-password') === 'true') {
+                showOfflineStatus('Password-protected notes cannot be changed while offline.');
+                return;
+            }
+            togglePinOffline($card).catch(function (error) {
+                console.error('Unable to queue the offline pin change.', error);
+                showOfflineStatus('Unable to save the pin change on this device.');
+            });
+            return;
+        }
         axios.post($card.data('pin-url'))
             .then(function (response) {
                 const pinned = response.data.pinned;
@@ -212,6 +667,9 @@ $(function () {
                     $card.find('.note-meta-icons').prepend('<span class="status-icon status-pinned" title="Pinned" aria-label="Pinned"><i class="bi bi-pin-angle-fill"></i></span>');
                 }
                 moveCardToGroup($card);
+                cacheRemoteNotes().catch(function (error) {
+                    console.error('Unable to refresh cached note pin state.', error);
+                });
             })
             .catch(function (error) {
                 console.error('Unable to update the pinned status.', error);
@@ -228,7 +686,7 @@ $(function () {
         const hasPassword = $card.attr('data-has-password') === 'true';
         $('#oldPasswordField').toggleClass('d-none', mode !== 'change');
         $('#currentPasswordField').toggleClass('d-none', mode !== 'unlock' && mode !== 'disable');
-        $('#newPasswordFields').toggleClass('d-none', mode === 'unlock' || mode === 'disable');
+        $('#newPasswordFields').toggleClass('d-none', mode !== 'enable' && mode !== 'change');
         $('#disableNoteLock').toggleClass('d-none', mode !== 'manage');
         $('#changeNotePassword').toggleClass('d-none', mode !== 'manage');
 
@@ -267,13 +725,21 @@ $(function () {
             action();
             return;
         }
+        if (!isServerConnected()) {
+            showOfflineStatus('Password-protected notes must be online to unlock.');
+            return;
+        }
         pendingLockedAction = action;
         openLockModal($card, 'unlock');
     }
 
-    $('.lock-note').on('click', function (event) {
+    $results.on('click', '.lock-note', function (event) {
         event.stopPropagation();
         const $card = $(this).closest('.note-card');
+        if (!isServerConnected() || !$card.attr('data-server-id')) {
+            showOfflineStatus('Password actions require a synced note.');
+            return;
+        }
         openLockModal($card, $card.attr('data-has-password') === 'true' ? 'manage' : 'enable');
     });
 
@@ -285,7 +751,7 @@ $(function () {
         openLockModal(lockCard, 'disable');
     });
 
-    $('.delete-note').on('click', function (event) {
+    $results.on('click', '.delete-note', function (event) {
         event.stopPropagation();
         const $card = $(this).closest('.note-card');
         requireUnlocked($card, function () {
@@ -297,6 +763,13 @@ $(function () {
     $('#editorPinAction').on('click', function () {
         if (!editingNote?.card) return;
         const $card = editingNote.card;
+        if (!isServerConnected() || !editingNote.serverId) {
+            togglePinOffline($card).catch(function (error) {
+                console.error('Unable to queue the offline pin change.', error);
+                showOfflineStatus('Unable to save the pin change on this device.');
+            });
+            return;
+        }
         axios.post($card.data('pin-url'))
             .then(function (response) {
                 const pinned = response.data.pinned;
@@ -316,6 +789,9 @@ $(function () {
                     .toggleClass('bi-pin-angle', !pinned)
                     .toggleClass('bi-pin-angle-fill', pinned);
                 moveCardToGroup($card);
+                cacheRemoteNotes().catch(function (error) {
+                    console.error('Unable to refresh cached note pin state.', error);
+                });
             })
             .catch(function (error) {
                 window.alert(error.response?.data?.message || 'Unable to pin the note.');
@@ -324,6 +800,10 @@ $(function () {
 
     $('#editorLockAction').on('click', function () {
         if (!editingNote?.card) return;
+        if (!isServerConnected() || !editingNote.serverId) {
+            showOfflineStatus('Password actions require a synced note.');
+            return;
+        }
         const $card = editingNote.card;
         bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).hide();
         window.setTimeout(function () {
@@ -331,6 +811,19 @@ $(function () {
                 $card,
                 $card.attr('data-has-password') === 'true' ? 'disable' : 'enable'
             );
+        }, 150);
+    });
+
+    $('#editorChangePasswordAction').on('click', function () {
+        if (!editingNote?.card) return;
+        if (!isServerConnected() || !editingNote.serverId) {
+            showOfflineStatus('Password actions require a synced note.');
+            return;
+        }
+        const $card = editingNote.card;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).hide();
+        window.setTimeout(function () {
+            openLockModal($card, 'change');
         }, 150);
     });
 
@@ -344,11 +837,20 @@ $(function () {
     });
 
     function openEditModal($card) {
+        const serverId = $card.attr('data-server-id') || null;
+        const localId = $card.attr('data-offline-local-id')
+            || (serverId ? localNoteId(serverId) : null);
         editingNote = {
-            id: $card.data('note-id'),
+            id: serverId || $card.attr('data-note-id'),
+            serverId,
+            localId,
             card: $card,
-            updateUrl: $card.data('update-url')
+            updateUrl: serverId ? noteUrl('note-update-url-template', serverId) : null,
+            isProtected: $card.attr('data-has-password') === 'true'
         };
+        if (editingNote.isProtected) {
+            window.localStorage.removeItem(draftKey);
+        }
         $('#editorActionsMenu').removeClass('d-none');
         const isPinned = $card.attr('data-pinned') === 'true';
         $('#editorPinActionText').text(isPinned ? 'Unpin note' : 'Pin note');
@@ -356,47 +858,114 @@ $(function () {
             .toggleClass('bi-pin-angle', !isPinned)
             .toggleClass('bi-pin-angle-fill', isPinned);
         const hasPassword = $card.attr('data-has-password') === 'true';
-        $('#editorLockActionText').text(hasPassword ? 'Unlock note' : 'Protect note');
+        $('#editorLockActionText').text(hasPassword ? 'Remove password' : 'Protect note');
         $('#editorLockActionIcon')
             .toggleClass('bi-lock', !hasPassword)
             .toggleClass('bi-unlock', hasPassword);
+        $('#editorChangePasswordAction').toggleClass('d-none', !hasPassword);
+        $('#editorWorkspaceAction')
+            .attr('href', serverId ? noteUrl('note-show-url-template', serverId) : '#')
+            .toggleClass('d-none', !serverId);
         $('#editorModalTitle').text('Edit Note');
         $('#editorNoteTitle').val($card.data('title') || '');
         $('#editorNoteContent').val($card.data('content') || '');
-        $('#saveNote').text('Save');
         $('#autosaveStatus').text('Editing note');
         clearPendingImages();
-        loadExistingImages($card.data('note-id'));
+        loadExistingImages($card);
         window.clearTimeout(saveTimer);
+        window.clearTimeout(autosaveTimer);
         bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).show();
     }
 
-    function loadExistingImages(noteId) {
+    function appendExistingNoteImage(image) {
+        const $item = $('<div>', {
+            class: 'note-image-item',
+            'data-image-id': image.id
+        });
+        $('<img>', {
+            src: image.url,
+            alt: 'Attached note image',
+            class: 'image-preview-trigger',
+            tabindex: 0,
+            role: 'button',
+            'aria-label': 'Open image at full size'
+        }).appendTo($item);
+        $('<button>', {
+            type: 'button',
+            class: 'note-image-remove remove-existing-note-image',
+            text: '×',
+            'aria-label': 'Delete image'
+        }).appendTo($item);
+        $item.appendTo('#existingNoteImages');
+    }
+
+    function syncCardThumbnail($card) {
+        if (!$card || !$card.length) {
+            return;
+        }
+        const $items = $('#existingNoteImages .note-image-item');
+        if (!$items.length) {
+            $card.children('.note-thumbnail').remove();
+            $card.removeClass('note-card-image-only');
+            return;
+        }
+        const firstSrc = $items.first().find('img').attr('src');
+        if (!firstSrc) {
+            return;
+        }
+        let $thumbnail = $card.children('.note-thumbnail');
+        if (!$thumbnail.length) {
+            $thumbnail = $('<div>', { class: 'note-thumbnail' }).prependTo($card);
+            $('<img>', { class: 'note-thumbnail-image', alt: 'Attached image' }).appendTo($thumbnail);
+        }
+        $thumbnail.find('.note-thumbnail-image').attr('src', firstSrc);
+        $thumbnail.find('.note-image-count').remove();
+        if ($items.length > 1) {
+            $('<span>', { class: 'note-image-count', text: '+' + ($items.length - 1) }).appendTo($thumbnail);
+        }
+        const hasText = Boolean(
+            String($card.attr('data-title') || '').trim()
+            || String($card.attr('data-content') || '').trim()
+        );
+        $card.toggleClass('note-card-image-only', !hasText);
+    }
+
+    function loadExistingImages($card) {
         $('#existingNoteImages').empty();
         updateImagesFrameVisibility();
+        if (!isServerConnected() || $card.attr('data-offline-note') === 'true') {
+            const localId = $card.attr('data-offline-local-id');
+            listOfflineImages(localId)
+                .then(function (images) {
+                    images.forEach(function (image) {
+                        const src = image.url || URL.createObjectURL(image.blob);
+                        if (!image.url) {
+                            pendingImageUrls.push(src);
+                        }
+                        $('<div>', { class: 'note-image-item', 'data-image-id': image.serverImageId || '' })
+                            .append($('<img>', {
+                                src,
+                                alt: 'Attached note image',
+                                class: 'image-preview-trigger',
+                                tabindex: 0,
+                                role: 'button',
+                                'aria-label': 'Open image at full size'
+                            }))
+                            .appendTo('#existingNoteImages');
+                    });
+                    updateImagesFrameVisibility();
+                })
+                .catch(function (error) {
+                    console.error('Unable to load cached note images.', error);
+                    $('#autosaveStatus').text('Unable to load attached images.');
+                });
+            return;
+        }
+
+        const noteId = $card.attr('data-server-id') || $card.attr('data-note-id');
         axios.get(noteUrl('note-show-url-template', noteId))
             .then(function (response) {
-                (response.data.note.images || []).forEach(function (image) {
-                    const $item = $('<div>', {
-                        class: 'note-image-item',
-                        'data-image-id': image.id
-                    });
-                    $('<img>', {
-                        src: image.url,
-                        alt: 'Attached note image',
-                        class: 'image-preview-trigger',
-                        tabindex: 0,
-                        role: 'button',
-                        'aria-label': 'Open image at full size'
-                    }).appendTo($item);
-                    $('<button>', {
-                        type: 'button',
-                        class: 'note-image-remove remove-existing-note-image',
-                        text: '×',
-                        'aria-label': 'Delete image'
-                    }).appendTo($item);
-                    $item.appendTo('#existingNoteImages');
-                });
+                (response.data.note.images || []).forEach(appendExistingNoteImage);
                 updateImagesFrameVisibility();
             })
             .catch(function (error) {
@@ -424,6 +993,8 @@ $(function () {
         pendingImageFiles = pendingImageFiles.concat(files);
         this.value = '';
         renderPendingImages();
+        window.clearTimeout(autosaveTimer);
+        autosaveTimer = window.setTimeout(autosaveNote, 1000);
     });
 
     function renderPendingImages() {
@@ -465,6 +1036,10 @@ $(function () {
     });
 
     $('#existingNoteImages').on('click', '.remove-existing-note-image', function () {
+        if (!isServerConnected()) {
+            showOfflineStatus('Deleting attached images requires an internet connection.');
+            return;
+        }
         const $item = $(this).closest('.note-image-item');
         const url = noteUrl(
             'note-image-delete-url-template',
@@ -476,6 +1051,9 @@ $(function () {
             .then(function () {
                 $item.remove();
                 updateImagesFrameVisibility();
+                if (editingNote?.card) {
+                    syncCardThumbnail(editingNote.card);
+                }
             })
             .catch(function (error) {
                 console.error('Unable to delete note image.', error);
@@ -525,7 +1103,7 @@ $(function () {
     });
 
     function uploadNoteImages(noteId) {
-        const files = pendingImageFiles;
+        const files = pendingImageFiles.slice();
         if (!files || files.length === 0) {
             return Promise.resolve();
         }
@@ -538,7 +1116,7 @@ $(function () {
         return axios.post(noteUrl('note-images-store-url-template', noteId), formData);
     }
 
-    $('.edit-note').on('click', function (event) {
+    $results.on('click', '.edit-note', function (event) {
         event.stopPropagation();
         const $card = $(this).closest('.note-card');
         requireUnlocked($card, function () {
@@ -546,11 +1124,10 @@ $(function () {
         });
     });
 
-    $('.note-hover-actions').on('click', function (event) {
-        event.stopPropagation();
-    });
-
-    $('.note-card').on('click', function () {
+    $results.on('click', '.note-card', function (event) {
+        if ($(event.target).closest('.note-hover-actions').length) {
+            return;
+        }
         const $card = $(this);
         requireUnlocked($card, function () {
             openEditModal($card);
@@ -596,22 +1173,28 @@ $(function () {
 
         request
             .then(function (response) {
-                if (lockMode === 'unlock') {
-                    lockCard.attr('data-unlocked', 'true');
-                    lockCard.attr('data-title', response.data.note.title || '');
-                    lockCard.attr('data-content', response.data.note.content || '');
-                    lockCard.attr('data-search', (response.data.note.title || '') + ' ' + (response.data.note.content || ''));
-                    lockCard.find('.note-title').text(response.data.note.title || 'hello');
-                    lockCard.find('.note-excerpt').text(response.data.note.content || '');
-                    bootstrap.Modal.getOrCreateInstance(document.getElementById('noteLockModal')).hide();
-                    if (pendingLockedAction) {
-                        const action = pendingLockedAction;
-                        pendingLockedAction = null;
-                        action();
-                    }
-                } else {
-                    window.location.reload();
-                }
+                removeOfflineNote(offlineUserId, localNoteId(noteId))
+                    .catch(function (error) {
+                        console.error('Unable to remove a protected note from the offline cache.', error);
+                    })
+                    .then(function () {
+                        if (lockMode === 'unlock') {
+                            lockCard.attr('data-unlocked', 'true');
+                            lockCard.attr('data-title', response.data.note.title || '');
+                            lockCard.attr('data-content', response.data.note.content || '');
+                            lockCard.attr('data-search', (response.data.note.title || '') + ' ' + (response.data.note.content || ''));
+                            lockCard.find('.note-title').text(response.data.note.title || '');
+                            lockCard.find('.note-excerpt').text(response.data.note.content || '');
+                            bootstrap.Modal.getOrCreateInstance(document.getElementById('noteLockModal')).hide();
+                            if (pendingLockedAction) {
+                                const action = pendingLockedAction;
+                                pendingLockedAction = null;
+                                action();
+                            }
+                        } else {
+                            window.location.reload();
+                        }
+                    });
             })
             .catch(function (error) {
                 const errors = error.response?.data?.errors;
@@ -634,89 +1217,81 @@ $(function () {
 
     $('#confirmDelete').on('click', function () {
         if (cardToDelete) {
+            const $card = cardToDelete;
+            const localId = $card.attr('data-offline-local-id')
+                || localNoteId($card.attr('data-server-id') || $card.attr('data-note-id'));
+            const serverId = $card.attr('data-server-id') || null;
+            const queueDelete = async function () {
+                if ($card.attr('data-has-password') === 'true') {
+                    throw new Error('Password-protected notes cannot be deleted offline.');
+                }
+                const notes = await listOfflineNotes(offlineUserId);
+                if (!notes.some(function (note) { return note.localId === localId; }) && serverId) {
+                    await saveOfflineNote(offlineUserId, localId, {
+                        serverId,
+                        title: $card.attr('data-title') || '',
+                        content: $card.attr('data-content') || ''
+                    });
+                }
+                await queueOfflineNoteDelete(offlineUserId, localId);
+                $card.remove();
+                cardToDelete = null;
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).hide();
+                $results.find('.note-group').each(function () {
+                    $(this).toggle($(this).find('.note-card').length > 0);
+                });
+                filterNotes();
+                await refreshOfflineInterface(false);
+            };
+
+            if (!isServerConnected() || !serverId) {
+                if ($card.attr('data-has-password') === 'true') {
+                    showOfflineStatus('Password-protected notes must be online to delete.');
+                    return;
+                }
+                queueDelete().catch(function (error) {
+                    console.error('Unable to queue the offline note deletion.', error);
+                    showOfflineStatus('Unable to save the delete action on this device.');
+                });
+                return;
+            }
             const deleteUrl = cardToDelete.data('delete-url');
             axios.delete(deleteUrl)
                 .then(function () {
                     cardToDelete = null;
+                    removeOfflineNote(offlineUserId, localId).catch(function (error) {
+                        console.error('Unable to remove the deleted note from the offline cache.', error);
+                    });
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).hide();
                     window.location.reload();
                 })
                 .catch(function (error) {
+                    if (!error.response || !isServerConnected()) {
+                        queueDelete().catch(function (storageError) {
+                            console.error('Unable to queue the offline note deletion.', storageError);
+                            showOfflineStatus('Unable to save the delete action on this device.');
+                        });
+                        return;
+                    }
                     console.error('Unable to delete note.', error);
                     window.alert(error.response?.data?.message || 'Unable to delete the note.');
                 });
         }
     });
 
-    $('#saveNote').on('click', function () {
-        const $button = $(this);
-        $button.prop('disabled', true).text('Saving...');
-        window.clearTimeout(autosaveTimer);
-
-        const payload = {
-            title: $('#editorNoteTitle').val(),
-            content: $('#editorNoteContent').val()
-        };
-        const request = editingNote
-            ? axios.put(editingNote.updateUrl, payload)
-            : axios.post($('meta[name="note-store-url"]').attr('content'), payload);
-
-        request
-            .then(function (response) {
-                const noteId = editingNote ? editingNote.id : response.data.note?.id;
-                if (!noteId) {
-                    throw new Error('The note ID was not returned after saving.');
-                }
-
-                if (!editingNote) {
-                    editingNote = {
-                        id: noteId,
-                        card: null,
-                        updateUrl: noteUrl('note-update-url-template', noteId)
-                    };
-                    $('#editorModalTitle').text('Edit Note');
-                }
-
-                return uploadNoteImages(noteId).then(function () {
-                    justSavedNote = true;
-                    window.clearTimeout(saveTimer);
-                    pendingImageFiles = [];
-                    pendingImageUrls.forEach(function (url) {
-                        URL.revokeObjectURL(url);
-                    });
-                    pendingImageUrls = [];
-                    $('#noteImages').val('');
-                    $('#editorNoteTitle').val('');
-                    $('#editorNoteContent').val('');
-                    window.localStorage.removeItem(draftKey);
-                    editingNote = null;
-                    bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).hide();
-                    window.location.reload();
-                });
-            })
-            .catch(function (error) {
-                const message = error.response?.data?.message
-                    || (error.response?.data?.errors ? Object.values(error.response.data.errors)[0][0] : null)
-                    || 'Unable to save the note.';
-                $('#autosaveStatus').text(message);
-            })
-            .finally(function () {
-                $button.prop('disabled', false).text(editingNote ? 'Save' : 'Add');
-            });
-    });
-
     $('.create-note-trigger').on('click', function () {
         window.clearTimeout(autosaveTimer);
+        window.clearTimeout(saveTimer);
         editingNote = null;
+        autosaveQueued = false;
         $('#editorActionsMenu').addClass('d-none');
         $('#editorModalTitle').text('Add New Note');
-        $('#saveNote').text('Add');
         $('#existingNoteImages').empty();
         clearPendingImages();
         const draft = readDraft();
         $('#editorNoteTitle').val(draft.title || '');
         $('#editorNoteContent').val(draft.content || '');
-        $('#autosaveStatus').text(draft.title || draft.content ? 'Saved on this device' : 'Draft saved on this device');
+        $('#autosaveStatus').text(draft.title || draft.content ? 'Draft saved on this device' : 'Saved automatically');
         bootstrap.Modal.getOrCreateInstance(document.getElementById('editorModal')).show();
     });
 
@@ -730,6 +1305,10 @@ $(function () {
     }
 
     function saveDraft() {
+        if (editingNote?.isProtected) {
+            window.localStorage.removeItem(draftKey);
+            return;
+        }
         const draft = {
             title: $('#editorNoteTitle').val(),
             content: $('#editorNoteContent').val()
@@ -743,48 +1322,201 @@ $(function () {
         }
     }
 
-    function autosaveNote() {
-        if (!editingNote) {
-            return;
-        }
-
+    async function persistEditorChanges() {
         const payload = {
             title: $('#editorNoteTitle').val(),
             content: $('#editorNoteContent').val(),
         };
 
-        if (!payload.title.trim() && !payload.content.trim()) {
+        const hasExistingImages = Boolean(editingNote && $('#existingNoteImages .note-image-item').length > 0);
+        if (!payload.title.trim() && !payload.content.trim() && pendingImageFiles.length === 0 && !hasExistingImages) {
+            $('#autosaveStatus').text('Enter a title, content, or attach an image to save this note.');
+            return;
+        }
+
+        if (!isServerConnected() || (editingNote && !editingNote.serverId)) {
+            try {
+                await queueEditorChangesOffline(payload);
+            } catch (error) {
+                console.error('Unable to save the note offline.', error);
+                $('#autosaveStatus').text(error.message || 'Unable to save the note offline.');
+            }
             return;
         }
 
         $('#autosaveStatus').text('Saving...');
 
-        axios.put(editingNote.updateUrl, payload)
-            .then(function () {
+        try {
+            let response;
+            let uploadedWithStore = false;
+            if (editingNote) {
+                response = await axios.put(editingNote.updateUrl, payload);
+            } else {
+                const storePayload = pendingImageFiles.length > 0
+                    ? (function () {
+                        const formData = new FormData();
+                        formData.append('title', payload.title || '');
+                        formData.append('content', payload.content || '');
+                        pendingImageFiles.forEach(function (file) {
+                            formData.append('images[]', file);
+                        });
+                        uploadedWithStore = true;
+                        return formData;
+                    })()
+                    : payload;
+                response = await axios.post($('meta[name="note-store-url"]').attr('content'), storePayload);
+                const noteId = response.data.note?.id;
+                if (!noteId) {
+                    throw new Error('The note ID was not returned after saving.');
+                }
+                editingNote = {
+                    id: noteId,
+                    serverId: String(noteId),
+                    localId: localNoteId(noteId),
+                    card: null,
+                    updateUrl: noteUrl('note-update-url-template', noteId)
+                };
+                createdNoteNeedsRefresh = true;
+                $('#editorModalTitle').text('Edit Note');
                 window.localStorage.removeItem(draftKey);
-                $('#autosaveStatus').text('Saved');
-            })
-            .catch(function (error) {
-                const message = error.response?.data?.message || 'Unable to save the note.';
-                $('#autosaveStatus').text(message);
-            });
+                if (uploadedWithStore) {
+                    (response.data.note?.images || []).forEach(appendExistingNoteImage);
+                    clearPendingImages();
+                }
+            }
+
+            const noteId = editingNote.id;
+            let imagesWaitingToSync = false;
+            if (!uploadedWithStore && pendingImageFiles.length > 0) {
+                const files = pendingImageFiles.slice();
+                try {
+                    const uploadResponse = await uploadNoteImages(noteId);
+                    (uploadResponse?.data?.images || []).forEach(appendExistingNoteImage);
+                    clearPendingImages();
+                    if (editingNote.card) {
+                        syncCardThumbnail(editingNote.card);
+                    }
+                } catch (error) {
+                    if (error.response || editingNote.isProtected) {
+                        throw error;
+                    }
+                    const localId = localNoteId(noteId);
+                    await saveOfflineNote(offlineUserId, localId, {
+                        serverId: String(noteId),
+                        title: payload.title,
+                        content: payload.content
+                    });
+                    await queueOfflineImages(offlineUserId, localId, files);
+                    clearPendingImages();
+                    imagesWaitingToSync = true;
+                    $('#autosaveStatus').text('Note saved; images are waiting to sync.');
+                }
+            }
+
+            if (!editingNote.isProtected) {
+                await cacheSyncedNote(offlineUserId, response.data.note);
+            }
+            if (editingNote.card) {
+                editingNote.card
+                    .attr('data-title', payload.title)
+                    .attr('data-content', payload.content)
+                    .attr('data-search', payload.title + ' ' + payload.content)
+                    .attr('data-pending-sync', imagesWaitingToSync ? 'true' : 'false')
+                    .attr('data-updated-at', response.data.note?.updated_at || '')
+                    .data('title', payload.title)
+                    .data('content', payload.content);
+                editingNote.card.find('.note-title').text(payload.title || '');
+                editingNote.card.find('.note-excerpt').text(payload.content || '');
+                editingNote.card.find('.note-sync-status').prop('hidden', !imagesWaitingToSync);
+                editingNote.card.find('.note-updated').toggle(!imagesWaitingToSync);
+                const hasText = Boolean(payload.title.trim() || payload.content.trim());
+                editingNote.card.toggleClass(
+                    'note-card-image-only',
+                    !hasText && editingNote.card.children('.note-thumbnail').length > 0
+                );
+                sortNotes();
+            }
+            await refreshOfflineInterface(false);
+            if (!pendingImageFiles.length) {
+                window.localStorage.removeItem(draftKey);
+                $('#autosaveStatus').text(imagesWaitingToSync
+                    ? 'Note saved; images are waiting to sync.'
+                    : (isServerConnected() ? 'Saved automatically' : 'Saved on this device; waiting to sync.'));
+            }
+        } catch (error) {
+            if (!error.response && !editingNote) {
+                try {
+                    await queueEditorChangesOffline(payload);
+                } catch (storageError) {
+                    console.error('Unable to save the note offline.', storageError);
+                    $('#autosaveStatus').text(storageError.message || 'Unable to save the note offline.');
+                }
+                return;
+            }
+            if (!error.response && editingNote && !editingNote.isProtected) {
+                try {
+                    await queueEditorChangesOffline(payload);
+                } catch (storageError) {
+                    console.error('Unable to save the note offline.', storageError);
+                    $('#autosaveStatus').text(storageError.message || 'Unable to save the note offline.');
+                }
+                return;
+            }
+            const message = error.response?.data?.message
+                || (error.response?.data?.errors ? Object.values(error.response.data.errors)[0][0] : null)
+                || error.message
+                || 'Unable to save the note.';
+            $('#autosaveStatus').text(message);
+        }
+    }
+
+    function autosaveNote() {
+        if (autosaveInProgress) {
+            autosaveQueued = true;
+            return autosavePromise;
+        }
+
+        autosaveInProgress = true;
+        autosavePromise = (async function () {
+            do {
+                autosaveQueued = false;
+                await persistEditorChanges();
+            } while (autosaveQueued);
+        })().finally(function () {
+            autosaveInProgress = false;
+        });
+        return autosavePromise;
     }
 
     $('#editorNoteTitle, #editorNoteContent').on('input', function () {
-        $('#autosaveStatus').text('Saving...');
+        $('#autosaveStatus').text(editingNote?.isProtected && !isServerConnected()
+            ? 'Password-protected notes cannot be saved offline.'
+            : 'Saving...');
         window.clearTimeout(saveTimer);
-        saveTimer = window.setTimeout(saveDraft, 400);
-        window.clearTimeout(autosaveTimer);
-        if (editingNote) {
-            autosaveTimer = window.setTimeout(autosaveNote, 1000);
+        if (editingNote?.isProtected) {
+            window.localStorage.removeItem(draftKey);
+        } else {
+            saveTimer = window.setTimeout(saveDraft, 400);
         }
+        window.clearTimeout(autosaveTimer);
+        autosaveTimer = window.setTimeout(autosaveNote, 1000);
     });
 
-    $('#editorModal').on('hidden.bs.modal', function () {
+    $('#editorModal').on('hidden.bs.modal', async function () {
         window.clearTimeout(saveTimer);
         window.clearTimeout(autosaveTimer);
         $('#editorActionsMenu').addClass('d-none');
-        if (editingNote?.card && editingNote.card.attr('data-has-password') === 'true') {
+        const wasProtected = editingNote?.isProtected === true;
+        const wasNewDraft = !editingNote && !wasProtected;
+        const hasDraftContent = Boolean(
+            String($('#editorNoteTitle').val() || '').trim()
+            || String($('#editorNoteContent').val() || '').trim()
+            || pendingImageFiles.length > 0
+        );
+        if (!wasProtected && (editingNote || hasDraftContent)) {
+            await autosaveNote();
+        }
+        if (editingNote?.card && editingNote.card.attr('data-has-password') === 'true' && isServerConnected()) {
             axios.post(noteUrl(
                 'note-unlock-session-clear-url-template',
                 editingNote.card.data('note-id')
@@ -792,36 +1524,53 @@ $(function () {
             editingNote.card.attr('data-unlocked', 'false');
             editingNote.card.attr('data-locked', 'true');
         }
-        if (justSavedNote) {
+        if (wasProtected) {
             window.localStorage.removeItem(draftKey);
-            $('#editorNoteTitle').val('');
-            $('#editorNoteContent').val('');
-            justSavedNote = false;
-            return;
         }
         if (editingNote) {
-            editingNote = null;
-            $('#editorModalTitle').text('Add New Note');
-            $('#saveNote').text('Add');
-            $('#editorNoteTitle').val('');
-            $('#editorNoteContent').val('');
             window.localStorage.removeItem(draftKey);
-            return;
+        } else if (wasNewDraft) {
+            saveDraft();
         }
-        saveDraft();
+        editingNote = null;
+        $('#editorNoteTitle').val('');
+        $('#editorNoteContent').val('');
+        $('#editorModalTitle').text('Add New Note');
+        if (createdNoteNeedsRefresh) {
+            createdNoteNeedsRefresh = false;
+            window.location.reload();
+        }
     });
 
     try {
-        const savedTheme = localStorage.getItem(themeKey);
         const savedView = localStorage.getItem(viewKey);
-        if (savedTheme === 'light' || savedTheme === 'dark') {
-            setTheme(savedTheme);
-        }
         setView(savedView || 'grid');
     } catch (error) {
         console.warn('Unable to read saved display preferences.', error);
         setView('grid');
     }
 
+    sortNotes();
     filterNotes();
+    renderOfflineStatus();
+    monitorServerConnection(function (connected) {
+        renderOfflineStatus();
+        if (connected) {
+            syncOfflineQueue();
+            return;
+        }
+
+        searchResultIds = null;
+        filterNotes();
+        refreshOfflineInterface(true).catch(function (error) {
+            console.error('Unable to load notes after losing the server connection.', error);
+            showOfflineStatus('Unable to read notes saved on this device.');
+        });
+    });
+    window.addEventListener('beforeunload', function () {
+        offlineImageUrls.forEach(function (url) {
+            URL.revokeObjectURL(url);
+        });
+    });
+    initializeOfflineSupport();
 });

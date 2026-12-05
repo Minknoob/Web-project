@@ -127,4 +127,39 @@ class NoteLockTest extends TestCase
             ])
             ->assertForbidden();
     }
+
+    public function test_changing_note_password_requires_correct_current_password_and_relocks_note(): void
+    {
+        $user = User::factory()->create();
+        $note = $user->notes()->create([
+            'title' => 'Private',
+            'content' => 'Secret',
+            'password' => Hash::make('oldpass'),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/notes/{$note->id}/unlock-check", ['password' => 'oldpass'])
+            ->assertOk();
+
+        $this->actingAs($user)
+            ->putJson("/notes/{$note->id}/lock", [
+                'old_password' => 'wrongpass',
+                'password' => 'newpass1',
+                'password_confirmation' => 'newpass1',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('old_password');
+
+        $this->actingAs($user)
+            ->putJson("/notes/{$note->id}/lock", [
+                'old_password' => 'oldpass',
+                'password' => 'newpass1',
+                'password_confirmation' => 'newpass1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('has_password', true);
+
+        $this->assertTrue(Hash::check('newpass1', $note->fresh()->password));
+        $this->actingAs($user)->getJson("/notes/{$note->id}")->assertStatus(423);
+    }
 }

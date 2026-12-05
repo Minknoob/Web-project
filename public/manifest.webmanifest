@@ -1,0 +1,18 @@
+{
+    "name": "NoteApp",
+    "short_name": "NoteApp",
+    "description": "Your notes, available offline.",
+    "start_url": "/home",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#080a0e",
+    "theme_color": "#080a0e",
+    "icons": [
+        {
+            "src": "/noteapp.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any maskable"
+        }
+    ]
+}

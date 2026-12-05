@@ -40,6 +40,21 @@ a.text-link-decor:hover {
     color: #b4e21d;
 }
 
+.submit-spinner {
+    display: inline-block;
+    width: .9em;
+    height: .9em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    vertical-align: -.1em;
+    animation: submit-spin .7s linear infinite;
+}
+
+@keyframes submit-spin {
+    to { transform: rotate(360deg); }
+}
+
 // Theme Switch
 .theme-switch-wrapper {
     display: flex;
@@ -349,5 +364,14 @@ a.text-link-decor:hover {
 
     .gc-helper {
         font-size: .7rem;
+    }
+}
+
+[data-auto-dismiss] {
+    transition: opacity .25s ease, transform .25s ease;
+
+    &.is-dismissing {
+        opacity: 0;
+        transform: translateY(-4px);
     }
 }

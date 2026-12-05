@@ -9,9 +9,13 @@ export default defineConfig({
 
                     'resources/sass/home.scss',
                     'resources/js/home.js',
+                    'resources/js/offline.js',
 
                     'resources/sass/edit.scss',
-                    'resources/js/edit.js'
+                    'resources/js/edit.js',
+
+                    'resources/sass/social.scss',
+                    'resources/js/social.js'
                     ],
             refresh: true,
         }),

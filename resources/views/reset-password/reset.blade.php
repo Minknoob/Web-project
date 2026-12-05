@@ -136,7 +136,7 @@
                         @endphp
 
                         @if ($otherErrors->isNotEmpty())
-                            <div class="alert alert-danger" role="alert">
+                            <div class="alert alert-danger" role="alert" data-auto-dismiss="5000">
                                 {{ $otherErrors->first() }}
                             </div>
                         @endif
@@ -144,7 +144,8 @@
 
                     {{-- Submit --}}
                     <button type="submit"
-                            class="btn btn-gc-primary w-100 rounded-3 py-2 fw-bold">
+                            class="btn btn-gc-primary w-100 rounded-3 py-2 fw-bold submit"
+                            data-loading-text="Resetting...">
                         Reset Password
                     </button>
                 </form>

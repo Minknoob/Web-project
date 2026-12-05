@@ -73,6 +73,34 @@ class NoteImageTest extends TestCase
         $this->assertDatabaseCount('note_images', 0);
     }
 
+    public function test_user_can_create_image_only_note_without_title_or_content(): void
+    {
+        Storage::fake('public');
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->postJson('/notes', [
+            'title' => '',
+            'content' => '',
+            'images' => [$this->fakePng('only-image.png')],
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('note.title', '')
+            ->assertJsonPath('note.content', '')
+            ->assertJsonCount(1, 'note.images');
+
+        $noteId = $response->json('note.id');
+        $imagePath = $response->json('note.images.0.path');
+        Storage::disk('public')->assertExists($imagePath);
+
+        $this->actingAs($user)
+            ->get('/home')
+            ->assertOk()
+            ->assertSee('data-note-id="' . $noteId . '"', false)
+            ->assertSee('note-card-image-only', false)
+            ->assertSee('storage/' . $imagePath, false);
+    }
+
     private function fakePng(string $name): UploadedFile
     {
         $contents = base64_decode(

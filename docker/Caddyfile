@@ -1,0 +1,8 @@
+# Reverse proxy HTTPS tự động (Let's Encrypt). Dùng với:
+#   DOMAIN=notes.example.com NOTEAPP_URL=https://notes.example.com \
+#     docker compose --profile https up -d --build
+# Cần: tên miền đã trỏ về IP máy chủ, cổng 80 và 443 mở. WebSocket đi qua cùng tên miền.
+{$DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy app:80
+}

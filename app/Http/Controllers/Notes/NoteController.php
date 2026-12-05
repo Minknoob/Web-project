@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Notes;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\Note;
 use Illuminate\Database\Eloquent\Builder;
@@ -19,27 +21,36 @@ class NoteController extends Controller
     {
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
+            'labels' => ['sometimes', 'array'],
+            'labels.*' => ['integer'],
         ]);
         $search = trim($validated['search'] ?? '');
+        $labelIds = array_values(array_unique(array_filter(
+            array_map('intval', $validated['labels'] ?? [])
+        )));
 
         $notes = Auth::user()
             ->notes()
-            ->with('images')
+            ->with(['images', 'labels'])
+            ->withCount('shares')
             ->when($search !== '', function (Builder $query) use ($search) {
                 $query->where(function (Builder $query) use ($search) {
                     $query->where('title', 'like', '%' . $search . '%')
                         ->orWhere('content', 'like', '%' . $search . '%');
                 });
             })
+            ->filterByLabels($labelIds)
             ->orderByDesc('is_pinned')
             ->orderByDesc('pinned_at')
             ->orderByDesc('updated_at')
             ->get();
+        $offlineCacheMode = $request->boolean('offline-cache');
 
         if ($request->wantsJson()) {
             $unlockedIds = array_map('strval', $request->session()->get(self::UNLOCKED_NOTES_SESSION_KEY, []));
-            $notes = $notes->map(function (Note $note) use ($unlockedIds) {
-                $locked = $note->has_password && ! in_array((string) $note->id, $unlockedIds, true);
+            $notes = $notes->map(function (Note $note) use ($unlockedIds, $offlineCacheMode) {
+                $locked = $note->has_password && ($offlineCacheMode
+                    || ! in_array((string) $note->id, $unlockedIds, true));
                 return [
                     'id' => $note->id,
                     'title' => $locked ? '' : $note->title,
@@ -51,16 +62,52 @@ class NoteController extends Controller
             return response()->json(['notes' => $notes]);
         }
 
-        return view('home', compact('notes'));
+        return view('home', compact('notes', 'offlineCacheMode'));
     }
 
-    public function show(Note $note): JsonResponse
+    public function offlineIndex(): JsonResponse
     {
-        $this->authorizeNote($note);
-        $this->requireUnlocked($note);
-        $note->load('images');
+        $notes = Auth::user()
+            ->notes()
+            ->whereNull('password')
+            ->with('images')
+            ->orderByDesc('is_pinned')
+            ->orderByDesc('pinned_at')
+            ->orderByDesc('updated_at')
+            ->get()
+            ->map(fn (Note $note) => [
+                'id' => $note->id,
+                'title' => $note->title,
+                'content' => $note->content,
+                'updated_at' => $note->updated_at?->toISOString(),
+                'is_pinned' => $note->is_pinned,
+                'images' => $note->images->map(fn ($image) => [
+                    'id' => $image->id,
+                    'url' => $image->url,
+                ]),
+            ]);
 
-        return response()->json(['note' => $note]);
+        return response()->json(['notes' => $notes]);
+    }
+
+    public function show(Note $note): JsonResponse|View
+    {
+        $user = Auth::user();
+        abort_unless($note->canBeViewedBy($user), 403);
+        abort_if($note->has_password && ! $note->isOwnedBy($user), 403);
+        $this->requireUnlocked($note);
+        $note->load(['images', 'labels', 'user'])->loadCount('shares');
+
+        if (request()->wantsJson()) {
+            return response()->json(['note' => $note]);
+        }
+
+        return view('notes.editor', [
+            'note' => $note,
+            'permission' => $note->permissionFor($user),
+            'canEdit' => $note->canBeEditedBy($user),
+            'isOwner' => $note->isOwnedBy($user),
+        ]);
     }
 
     public function store(Request $request): JsonResponse
@@ -68,12 +115,14 @@ class NoteController extends Controller
         $validated = $request->validate([
             'title' => ['nullable', 'string', 'max:255'],
             'content' => ['nullable', 'string'],
+            'images' => ['sometimes', 'array', 'max:10'],
+            'images.*' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 
         $title = trim((string) ($validated['title'] ?? ''));
         $content = trim((string) ($validated['content'] ?? ''));
 
-        if ($title === '' && $content === '') {
+        if ($title === '' && $content === '' && ! $request->hasFile('images')) {
             return response()->json([
                 'message' => 'Please enter a title or note content.',
             ], 422);
@@ -83,6 +132,14 @@ class NoteController extends Controller
             'title' => $title !== '' ? $title : '',
             'content' => $content,
         ]);
+
+        if ($request->hasFile('images')) {
+            foreach ($request->file('images') as $file) {
+                $path = $file->store('note-images', 'public');
+                $note->images()->create(['path' => $path]);
+            }
+            $note->load('images');
+        }
 
         return response()->json([
             'message' => 'Note saved.',
@@ -108,7 +165,8 @@ class NoteController extends Controller
 
     public function update(Request $request, Note $note): JsonResponse
     {
-        $this->authorizeNote($note);
+        abort_unless($note->canBeEditedBy($request->user()), 403);
+        abort_if($note->has_password && ! $note->isOwnedBy($request->user()), 403);
         $this->requireUnlocked($note);
 
         $validated = $request->validate([
@@ -119,14 +177,14 @@ class NoteController extends Controller
         $title = trim((string) ($validated['title'] ?? ''));
         $content = trim((string) ($validated['content'] ?? ''));
 
-        if ($title === '' && $content === '') {
+        if ($title === '' && $content === '' && ! $note->images()->exists()) {
             return response()->json([
                 'message' => 'Please enter a title or note content.',
             ], 422);
         }
 
         $note->update([
-            'title' => $title !== '' ? $title : 'New Note',
+            'title' => $title,
             'content' => $content,
         ]);
 
@@ -159,6 +217,11 @@ class NoteController extends Controller
 
         if ($note->has_password) {
             return response()->json(['message' => 'This note is already password-protected.'], 422);
+        }
+        if ($note->shares()->exists()) {
+            return response()->json([
+                'message' => 'Revoke note sharing before enabling password protection.',
+            ], 422);
         }
 
         $note->update(['password' => Hash::make($validated['password'])]);

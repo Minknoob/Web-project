@@ -36,7 +36,8 @@
                 {{-- Success Message --}}
                 @if (session('status'))
                     <div class="alert alert-success bg-black border border-success text-success small rounded-3"
-                         role="alert">
+                         role="alert"
+                         data-auto-dismiss="5000">
                         {{ session('status') }}
                     </div>
                 @endif
@@ -83,7 +84,8 @@
                     
 
                     <button type="submit"
-                            class="btn btn-gc-primary w-100 rounded-3 py-2 fw-bold">
+                            class="btn btn-gc-primary w-100 rounded-3 py-2 fw-bold submit"
+                            data-loading-text="Sending...">
                         Send Reset Link
                     </button>
                 </form>
