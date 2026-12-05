@@ -31,7 +31,7 @@
 
                 <h1 class="gc-hero-title" id="hero-heading">
                     <span class="gc-accent" style="font-size: 80px">Write Down</span><br>
-                    Yours Ideas
+                    Your Ideas
                 </h1>
 
                 <p class="gc-description mt-4 mb-4">
@@ -56,7 +56,7 @@
 
                 <div class="gc-hero-note-area"
                         role="img"
-                        aria-label="Minh họa một ghi chú ý tưởng">
+                        aria-label="Illustration of an idea note">
 
                     <div class="gc-note-stack">
 

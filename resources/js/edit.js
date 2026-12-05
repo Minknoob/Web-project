@@ -1,13 +1,22 @@
-import './bootstrap';
+import './core/bootstrap';
 
-// Toggle individual editing forms
-function toggleEdit(field) {
+document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) {
+        return;
+    }
+
+    const trigger = event.target.closest('[data-toggle-profile-edit]');
+    if (!trigger) {
+        return;
+    }
+
+    const field = trigger.dataset.toggleProfileEdit;
     const display = document.getElementById(`${field}Display`);
     const form = document.getElementById(`${field}Form`);
 
     display.classList.toggle('d-none');
     form.classList.toggle('d-none');
-}
+});
 
 // Preview avatar before uploading
 const avatarInput = document.getElementById('avatarInput');

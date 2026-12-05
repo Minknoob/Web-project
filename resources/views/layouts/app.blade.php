@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#08090b">
     <title>@yield('title', 'Note App')</title>
 
-    {{-- Bootstrap và JS/CSS của dự án được nạp qua Vite --}}
+    {{-- Load the project's Bootstrap and JS/CSS assets through Vite --}}
     @vite(['resources/sass/app.scss', 'resources/js/app.js'])
 
     @yield('css')
@@ -18,12 +18,12 @@
     {{-- Header --}}
     <header class="gc-header d-flex align-items-center">
         <nav class="container-fluid px-3 px-md-4 px-xl-5 d-flex align-items-center justify-content-between"
-             aria-label="Điều hướng chính">
+             aria-label="Main navigation">
 
             {{-- Logo --}}
             <a class="d-inline-flex align-items-center gap-2"
                href="{{ url('/') }}"
-               aria-label="GhiChú - Trang chủ">
+               aria-label="NoteApp - Home">
 
                 <span class="gc-brand-icon" aria-hidden="true">
                     <svg width="20" height="20" viewBox="0 0 24 24"
@@ -49,7 +49,7 @@
         </nav>
     </header>
 
-    {{-- Nội dung từng trang --}}
+    {{-- Page content --}}
     {{-- <main>
         
     </main> --}}

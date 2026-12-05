@@ -1,0 +1,101 @@
+# Chạy toàn bộ hệ thống:   docker compose up --build
+#   Web (HTTP):  http://localhost:8000      (đổi cổng: NOTEAPP_PORT=9000 NOTEAPP_URL=http://localhost:9000)
+#   WebSocket:   đi qua chính cổng web ở trên (đường dẫn /app, Apache chuyển tiếp tới service "reverb")
+# Tài khoản demo (alice/bob/carol @example.com, mật khẩu Demo@1234) được nạp tự động ở lần chạy đầu.
+#
+# Chạy online với HTTPS tự động (Caddy + Let's Encrypt), trên máy chủ có tên miền:
+#   DOMAIN=notes.example.com NOTEAPP_URL=https://notes.example.com docker compose --profile https up -d --build
+#
+# Gửi mail thật: tạo file .env cạnh file này rồi điền thông tin SMTP. Docker dùng MAIL_USERNAME
+# làm địa chỉ gửi để khớp tài khoản SMTP; lỗi SMTP sẽ hiện thay vì báo gửi thành công.
+
+x-reverb-env: &reverb-env
+  REVERB_APP_ID: noteapp
+  REVERB_APP_KEY: noteapp-key
+  REVERB_APP_SECRET: noteapp-secret
+  REVERB_MAX_REQUEST_SIZE: "1000000"
+  REVERB_APP_MAX_MESSAGE_SIZE: "1000000"
+
+services:
+  app:
+    build: .
+    image: noteapp:latest
+    restart: unless-stopped
+    ports:
+      - "${NOTEAPP_PORT:-8000}:80"
+    environment:
+      <<: *reverb-env
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: ${NOTEAPP_URL:-http://localhost:8000}
+      DB_CONNECTION: sqlite
+      DB_DATABASE: /data/database.sqlite
+      SESSION_DRIVER: database
+      BROADCAST_CONNECTION: reverb
+      # "reverb" là tên service bên dưới: Laravel phát sự kiện tới Reverb qua mạng nội bộ của Docker
+      REVERB_HOST: reverb
+      REVERB_PORT: "8080"
+      REVERB_SCHEME: http
+      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      MAIL_SCHEME: ${MAIL_SCHEME:-null}
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${MAIL_USERNAME:-${MAIL_FROM_ADDRESS:-noreply@noteapp.local}}
+      MAIL_FROM_NAME: NoteApp
+      SEED_DEMO: ${SEED_DEMO:-true}
+    volumes:
+      - app-data:/data                      # SQLite + APP_KEY (không đè lên thư mục database/ của mã nguồn)
+      - app-storage:/var/www/html/storage   # avatar, ảnh đính kèm, log
+    healthcheck:
+      test: ["CMD", "php", "artisan", "migrate:status", "--no-ansi"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  reverb:
+    build: .
+    image: noteapp:latest
+    restart: unless-stopped
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    # Không mở cổng 8080 ra ngoài: trình duyệt đi qua service "app" (đường dẫn /app)
+    expose:
+      - "8080"
+    environment:
+      <<: *reverb-env
+      DB_CONNECTION: sqlite
+      DB_DATABASE: /data/database.sqlite
+      RUN_MIGRATIONS: "false"
+      APP_ENV: production
+      REVERB_SERVER_HOST: 0.0.0.0
+      REVERB_SERVER_PORT: "8080"
+    volumes:
+      - app-data:/data
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # Chỉ chạy khi có --profile https
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  app-data:
+  app-storage:
+  caddy-data:
+  caddy-config:

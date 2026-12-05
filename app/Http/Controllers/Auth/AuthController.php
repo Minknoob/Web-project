@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
 
 use Illuminate\Http\Request;
 use Illuminate\Auth\Events\Registered;
@@ -13,12 +15,11 @@ class AuthController extends Controller
 {
 
     // -------------Default-------------
-    public function defaultRoute() {
-        if (Auth::check()) {
-            return view('home');
-        } else {
-            return view('index');
-        }
+    public function defaultRoute()
+    {
+        return Auth::check()
+            ? redirect()->route('home')
+            : view('index');
     }
 
     // --------------Login--------------
@@ -43,7 +44,7 @@ class AuthController extends Controller
 
             $request->session()->regenerate();
 
-            return redirect('/home');
+            return redirect()->route('home');
         }
 
         // Đăng nhập thất bại
@@ -85,11 +86,26 @@ class AuthController extends Controller
             'password' => Hash::make($validated['password']),
         ]);
 
-        event(new Registered($user));
+        $verificationMailFailed = false;
+
+        try {
+            event(new Registered($user));
+        } catch (\Throwable $e) {
+            report($e);
+            $verificationMailFailed = true;
+        }
 
         Auth::login($user);
 
-        return redirect()->route('home');
+        $response = redirect()->route('home');
+
+        if ($verificationMailFailed) {
+            $response->withErrors([
+                'email' => 'Your account was created, but the verification email could not be sent. Please try again from the home page.',
+            ]);
+        }
+
+        return $response;
     }
 
     // --------------Logout--------------
@@ -102,6 +118,6 @@ class AuthController extends Controller
         // Tạo lại CSRF token
         $request->session()->regenerateToken();
 
-        return redirect('/');
+        return redirect()->route('login');
     }
 }

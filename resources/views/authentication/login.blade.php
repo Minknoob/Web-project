@@ -138,7 +138,8 @@
 
                     {{-- Submit --}}
                     <button type="submit"
-                            class="btn btn-gc-primary w-100 rounded-3 py-2 fw-bold">
+                            class="btn btn-gc-primary w-100 rounded-3 py-2 fw-bold submit"
+                            data-loading-text="Loading...">
                         Sign In
                     </button>
 
